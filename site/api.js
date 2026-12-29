@@ -115,3 +115,11 @@ export const saveRule = rule => rpc('save_alert_rule', rule);
 export const deleteRule = id => rpc('delete_alert_rule', { p_id: id });
 export const testAlert = () => authorized('/functions/v1/alerts', { body: { test: true } });
 export const webhookUrl = bot => url + '/functions/v1/line-webhook?bot=' + bot;
+
+// 觀察清單
+export const lookupQuote = (market, symbol) => authorized('/functions/v1/quotes', { body: { lookup: { market, symbol } } });
+export const watchSettings = () => rpc('watch_settings');
+export const addWatch = (market, symbol, name) => rpc('add_watch', { p_market: market, p_symbol: symbol, p_name: name });
+export const deleteWatch = id => rpc('delete_watch', { p_id: id });
+export const saveWatchRule = rule => rpc('save_watch_rule', rule);
+export const deleteWatchRule = id => rpc('delete_watch_rule', { p_id: id });

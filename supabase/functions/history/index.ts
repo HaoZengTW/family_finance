@@ -1,7 +1,7 @@
-// 股價走勢：當日（富果 5 分線）、當週與當月（證交所／櫃買中心每日收盤）
+// 股價走勢：當日（富果 5 分線）、當週／當月／3 個月（證交所／櫃買中心每日收盤）
 type Point = { t: string; p: number };
 type Market = 'TWSE' | 'TPEX';
-type Range = 'day' | 'week' | 'month';
+type Range = 'day' | 'week' | 'month' | 'quarter';
 const cache = new Map<string, { until: number; result: Promise<Point[]> }>();
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -73,11 +73,20 @@ async function points(market: Market, symbol: string, range: Range) {
     const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
     from = new Date(Date.parse(today + 'T00:00:00Z') - ((weekday + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
   }
-  // 多抓前一個月，用期間開始前最後一個交易日的收盤當起點（週／月漲跌的基準）
+  if (range === 'quarter') {
+    const start = new Date(today + 'T00:00:00Z');
+    start.setUTCMonth(start.getUTCMonth() - 3);
+    from = start.toISOString().slice(0, 10);
+  }
+  // 從期間開始的前一個月抓到本月，用期間開始前最後一個交易日的收盤當起點（漲跌的基準）
   const [fromYear, fromMonth] = from.split('-').map(Number);
-  const months = [fromMonth === 1 ? [fromYear - 1, 12] : [fromYear, fromMonth - 1], [fromYear, fromMonth]];
-  if (fromMonth !== month) months.push([year, month]);
-  const rows = (await Promise.all(months.map(([y, m]) => monthly(market, symbol, y, m)))).flat();
+  const months: number[][] = [];
+  for (let index = fromYear * 12 + fromMonth - 2; index <= year * 12 + month - 1; index++) {
+    months.push([Math.floor(index / 12), index % 12 + 1]);
+  }
+  // 依序抓取，避免短時間對官方網站送出太多請求
+  const rows: Point[] = [];
+  for (const [y, m] of months) rows.push(...await monthly(market, symbol, y, m));
   const base = rows.filter(row => row.t < from).at(-1);
   const inRange = rows.filter(row => row.t >= from && row.t <= today);
   return { source: market, points: base ? [base, ...inRange] : inRange };
@@ -90,7 +99,7 @@ Deno.serve(async (request) => {
   const body = await request.json().catch(() => ({}));
   const { market, symbol, range } = body ?? {};
   if (!['TWSE', 'TPEX'].includes(market) || !/^[0-9][0-9A-Z]{3,7}$/.test(String(symbol)) ||
-      !['day', 'week', 'month'].includes(range)) return json({ message: '查詢參數有誤' }, 400);
+      !['day', 'week', 'month', 'quarter'].includes(range)) return json({ message: '查詢參數有誤' }, 400);
   try {
     const url = Deno.env.get('SUPABASE_URL');
     const apikey = Deno.env.get('SUPABASE_ANON_KEY') ?? request.headers.get('apikey') ?? '';

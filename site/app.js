@@ -36,6 +36,9 @@ const chartCache = new Map();
 let healthState = 'checking';
 let alertData;
 let alertsVersion = 0;
+let watchData;
+let watchVersion = 0;
+let watchExpanded; // 展開走勢圖的觀察股票（市場:代號）
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -66,6 +69,9 @@ function showLogin(message = '') {
   expanded = undefined;
   alertData = undefined;
   alertsVersion++;
+  watchData = undefined;
+  watchExpanded = undefined;
+  watchVersion++;
   historyVersion++;
   dashboardVersion++;
   $('workspace').hidden = true;
@@ -76,7 +82,7 @@ function showLogin(message = '') {
   $('holdings-body').replaceChildren();
   $('metrics').replaceChildren();
   $('holdings-note').textContent = '';
-  for (const id of ['bot-list', 'recipient-list', 'rule-list']) $(id).replaceChildren();
+  for (const id of ['bot-list', 'recipient-list', 'rule-list', 'watch-body', 'watch-rule-list']) $(id).replaceChildren();
   $('items').replaceChildren();
   $('login-form').reset();
   feedback('login-status', message, Boolean(message));
@@ -157,17 +163,19 @@ $('logout').addEventListener('click', signOut);
 $('switch-account').addEventListener('click', signOut);
 
 function openTab(tab) {
-  for (const name of ['ledger', 'dashboard', 'alerts']) {
+  for (const name of ['ledger', 'dashboard', 'alerts', 'watch']) {
     $(name).hidden = tab !== name;
     $(name + '-tab').setAttribute('aria-pressed', String(tab === name));
   }
   if (tab === 'ledger') loadHistory();
   else if (tab === 'dashboard') loadDashboard();
-  else loadAlerts();
+  else if (tab === 'alerts') loadAlerts();
+  else loadWatch();
 }
 $('ledger-tab').addEventListener('click', () => openTab('ledger'));
 $('dashboard-tab').addEventListener('click', () => openTab('dashboard'));
 $('alerts-tab').addEventListener('click', () => openTab('alerts'));
+$('watch-tab').addEventListener('click', () => openTab('watch'));
 
 function setFields(wrapper, show) {
   wrapper.hidden = !show;
@@ -347,6 +355,12 @@ $('reload-history').addEventListener('click', loadHistory);
 $('prev').addEventListener('click', () => { offset -= 20; loadHistory(); });
 $('next').addEventListener('click', () => { offset += 20; loadHistory(); });
 
+// 行情來源與時間（持股明細與觀察清單共用）
+function quoteSource(q) {
+  if (q?.tradedAt) return t(q.source === 'MIS' ? 'misLive' : 'intraday', { time: quoteTime.format(new Date(q.tradedAt)) });
+  return q ? t(q.source === 'TWSE' ? 'closeTWSE' : 'closeTPEX', { date: q.date ?? t('noDate') }) : t('noQuote');
+}
+
 // 台股慣例：獲利紅色、虧損綠色，0 或無資料不上色
 function profitClass(value) {
   if (value === null || value === undefined) return undefined;
@@ -378,8 +392,7 @@ function renderDashboard() {
       marketValue += value;
       unrealized += profit;
     }
-    const source = q?.tradedAt ? t(q.source === 'MIS' ? 'misLive' : 'intraday', { time: quoteTime.format(new Date(q.tradedAt)) })
-      : q ? t(q.source === 'TWSE' ? 'closeTWSE' : 'closeTPEX', { date: q.date ?? t('noDate') }) : t('noQuote');
+    const source = quoteSource(q);
     const values = [
       `${p.symbol} ${q?.name ?? ''} · ${p.market}`.trim(), t(p.owner), number.format(p.shares),
       number.format(p.cost / p.shares), money.format(p.cost), q ? number.format(q.price) : '—',
@@ -433,15 +446,16 @@ function toggleChart(key) {
   $('holdings-body').querySelector(`[data-key="${CSS.escape(key)}"] .stock-toggle`)?.focus();
 }
 
-function chartRow(p) {
+// p 需有 market、symbol；有 cost／shares 時畫每股成本線
+function chartRow(p, columns = 9) {
   const row = element('tr', undefined, 'chart-row');
   const cell = element('td');
-  cell.colSpan = 9;
+  cell.colSpan = columns;
   const tabs = element('div', undefined, 'range-tabs');
   tabs.setAttribute('role', 'group');
   tabs.setAttribute('aria-label', t('chartRanges'));
   const body = element('div', undefined, 'chart');
-  for (const range of ['day', 'week', 'month']) {
+  for (const range of ['day', 'week', 'month', 'quarter']) {
     const button = element('button', t('range_' + range), 'quiet small');
     button.type = 'button';
     button.setAttribute('aria-pressed', String(range === chartRange));
@@ -781,6 +795,196 @@ $('rule-form').addEventListener('submit', async event => {
   }
 });
 
+// ── 觀察清單 ──
+async function loadWatch() {
+  const version = ++watchVersion;
+  $('watch-refresh').disabled = true;
+  feedback('watch-status', t('updating'));
+  try {
+    watchData = await api.watchSettings();
+    if (version !== watchVersion) return;
+    renderWatch();
+    if (watchData.items.length) {
+      // 行情失敗不影響清單顯示
+      const result = await api.quotes().catch(error => ({ error }));
+      if (version !== watchVersion) return;
+      if (result.error) {
+        errorFeedback('watch-status', result.error, t('updateFailed'));
+        return;
+      }
+      prices = { ...prices, ...result.quotes };
+      renderWatch();
+    }
+    feedback('watch-status');
+  } catch (error) {
+    if (version === watchVersion) errorFeedback('watch-status', error);
+  } finally {
+    if (version === watchVersion) $('watch-refresh').disabled = false;
+  }
+}
+
+async function watchAction(button, run, success) {
+  if (button) button.disabled = true;
+  feedback('watch-status', t('saving'));
+  try {
+    await run();
+    if (!member) return;
+    await loadWatch();
+    feedback('watch-status', success);
+    return true;
+  } catch (error) {
+    errorFeedback('watch-status', error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+const watchKey = item => `${item.market}:${item.symbol}`;
+const watchName = item => `${item.symbol}${(prices[watchKey(item)]?.name || item.name) ? ' ' + (prices[watchKey(item)]?.name || item.name) : ''} · ${item.market}`;
+const watchRuleText = rule => t(`watchDesc_${rule.kind}_${rule.direction}`, { n: rule.days, x: number.format(Number(rule.pct)) });
+
+function renderWatch() {
+  if (!watchData) return;
+  const items = watchData.items;
+  const headers = [...document.querySelectorAll('.watch-table th')].map(th => th.textContent);
+  $('watch-note').textContent = items.length ? '' : t('watchEmpty');
+  $('watch-body').replaceChildren();
+  for (const item of items) {
+    const key = watchKey(item);
+    const q = prices[key];
+    const change = q?.prev ? q.price - q.prev : null;
+    const tone = profitClass(change);
+    const triggered = item.rules.filter(rule => rule.enabled && rule.triggered).length;
+    const values = [
+      watchName(item), q ? number.format(q.price) : '—',
+      change === null ? '—' : (change > 0 ? '+' : '') + number.format(Math.round(change * 100) / 100),
+      change === null ? '—' : percent.format(change / q.prev), quoteSource(q),
+      item.rules.length ? t('watchRuleCount', { n: item.rules.length }) + (triggered ? ' · ' + t('watchTriggeredCount', { n: triggered }) : '') : t('watchNoRule'),
+    ];
+    const row = element('tr', undefined, 'holding-row');
+    row.dataset.key = key;
+    values.forEach((value, index) => {
+      const cell = element('td', index === 0 ? undefined : value, index === 2 || index === 3 ? tone : undefined);
+      cell.dataset.label = headers[index];
+      if (index === 0) {
+        const toggle = element('button', value, 'stock-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(watchExpanded === key));
+        cell.append(toggle);
+      }
+      row.append(cell);
+    });
+    const actions = element('td');
+    actions.dataset.label = headers[6];
+    const remove = actionButton(t('delete'), button => {
+      if (confirm(t('confirmDeleteWatch', { name: watchName(item) }))) watchAction(button, () => api.deleteWatch(item.id), t('deleted'));
+    });
+    // 刪除按鈕不觸發展開
+    remove.addEventListener('click', event => event.stopPropagation());
+    actions.append(remove);
+    row.append(actions);
+    row.addEventListener('click', () => {
+      watchExpanded = watchExpanded === key ? undefined : key;
+      renderWatch();
+      $('watch-body').querySelector(`[data-key="${CSS.escape(key)}"] .stock-toggle`)?.focus();
+    });
+    $('watch-body').append(row);
+    if (watchExpanded === key) $('watch-body').append(chartRow({ market: item.market, symbol: item.symbol }, 7));
+  }
+
+  // 趨勢通知條件列表
+  const rules = items.flatMap(item => item.rules.map(rule => ({ item, rule })));
+  $('watch-rule-list').replaceChildren(...(rules.length ? rules.map(({ item, rule }) => {
+    const row = element('article', undefined, 'alert-row');
+    const info = element('div', undefined, 'alert-info');
+    const state = !rule.enabled ? 'off' : rule.triggered ? 'target' : 'idle';
+    info.append(element('strong', watchName(item)), ' ',
+      element('span', t(!rule.enabled ? 'ruleOff' : rule.triggered ? 'watchTriggered' : 'state_idle'), 'badge ' + state));
+    info.append(element('p', watchRuleText(rule), 'muted'));
+    if (rule.last_evaluated) {
+      info.append(element('p', t('watchLast', { date: rule.last_evaluated, n: rule.days,
+        change: signedPercent(Number(rule.last_change)), close: number.format(rule.last_close) }), 'muted'));
+    }
+    const actions = element('div', undefined, 'alert-actions');
+    actions.append(actionButton(t('edit'), () => editWatchRule(item, rule)), actionButton(t('delete'), button => {
+      if (confirm(t('confirmDeleteWatchRule', { name: watchName(item) }))) watchAction(button, () => api.deleteWatchRule(rule.id), t('deleted'));
+    }));
+    row.append(info, actions);
+    return row;
+  }) : [element('p', t('watchNoRules'), 'muted')]));
+
+  const select = $('watch-rule-form').elements.watch;
+  const previous = select.value;
+  select.replaceChildren(...items.map(item => {
+    const option = element('option', watchName(item));
+    option.value = item.id;
+    return option;
+  }));
+  if (items.some(item => String(item.id) === previous)) select.value = previous;
+  $('watch-rule-save').disabled = !items.length;
+}
+
+function resetWatchRuleForm() {
+  const f = $('watch-rule-form').elements;
+  f.id.value = '';
+  f.days.value = 3;
+  f.pct.value = '';
+  f.enabled.checked = true;
+  $('watch-rule-save').textContent = t('watchRuleAdd');
+  $('watch-rule-cancel').hidden = true;
+}
+
+function editWatchRule(item, rule) {
+  const f = $('watch-rule-form').elements;
+  f.id.value = rule.id;
+  f.watch.value = item.id;
+  f.type.value = `${rule.kind}:${rule.direction}`;
+  f.days.value = rule.days;
+  f.pct.value = rule.pct;
+  f.enabled.checked = rule.enabled;
+  $('watch-rule-save').textContent = t('saveRule');
+  $('watch-rule-cancel').hidden = false;
+  f.pct.focus();
+}
+
+$('watch-refresh').addEventListener('click', loadWatch);
+$('watch-rule-cancel').addEventListener('click', resetWatchRuleForm);
+
+$('watch-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const market = form.elements.market.value;
+  const symbol = form.elements.symbol.value.trim().toUpperCase();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  feedback('watch-status', t('watchLooking'));
+  try {
+    // 先查報價確認代號存在，並取得股票名稱
+    const { quote } = await api.lookupQuote(market, symbol);
+    if (!quote) {
+      feedback('watch-status', t('watchNotFound', { symbol }), true);
+      return;
+    }
+    const ok = await watchAction(null, () => api.addWatch(market, symbol, quote.name), t('watchAdded', { name: `${symbol} ${quote.name}`.trim() }));
+    if (ok) form.elements.symbol.value = '';
+  } catch (error) {
+    errorFeedback('watch-status', error);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('watch-rule-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const f = event.currentTarget.elements;
+  const [kind, direction] = f.type.value.split(':');
+  const ok = await watchAction($('watch-rule-save'), () => api.saveWatchRule({
+    p_id: f.id.value ? Number(f.id.value) : null, p_watch: Number(f.watch.value), p_kind: kind, p_direction: direction,
+    p_days: Number(f.days.value), p_pct: Number(f.pct.value), p_enabled: f.enabled.checked,
+  }), t('ruleSaved'));
+  if (ok) resetWatchRuleForm();
+});
+
 $('test-alert').addEventListener('click', event => alertAction(event.currentTarget, api.testAlert, t('testSent')));
 $('filter').addEventListener('change', renderDashboard);
 
@@ -802,6 +1006,7 @@ $('lang').addEventListener('change', () => {
   renderHistory();
   renderDashboard();
   renderAlerts();
+  renderWatch();
 });
 
 checkHealth();

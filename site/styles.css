@@ -148,3 +148,10 @@ th { font-size: .84rem; color: var(--muted); }
 .badge.target { background: #f3d6d8; color: var(--red); }
 @media (max-width: 640px) { .tabs button { padding-inline: 6px; } }
 .alert-form .wide { grid-column: 1 / -1; }
+/* 觀察清單 */
+.watch-table { min-width: 720px; }
+#watch-form { margin-bottom: 4px; }
+#watch-note:empty { display: none; }
+#watch-note { margin-top: 10px; }
+@media (max-width: 640px) { .watch-table { min-width: 0; } }
+@media (max-width: 640px) { .tabs { flex-wrap: wrap; } .tabs button { flex: 1 1 auto; } }

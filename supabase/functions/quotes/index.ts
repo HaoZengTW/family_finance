@@ -1,10 +1,11 @@
 type Row = Record<string, unknown>;
-type Quote = { price: number; date: string | null; name: string; source: string; tradedAt?: string };
+// prev：前一交易日收盤（計算當日漲跌用）
+type Quote = { price: number; date: string | null; name: string; source: string; tradedAt?: string; prev?: number };
 type Position = { market: string; symbol: string; shares: number };
 type Feed = { loaded: number; quotes: Record<string, Quote> };
 const feeds = {
-  TWSE: { url: 'https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', code: 'Code', name: 'Name', price: 'ClosingPrice' },
-  TPEX: { url: 'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes', code: 'SecuritiesCompanyCode', name: 'CompanyName', price: 'Close' },
+  TWSE: { url: 'https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', code: 'Code', name: 'Name', price: 'ClosingPrice', change: 'Change' },
+  TPEX: { url: 'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes', code: 'SecuritiesCompanyCode', name: 'CompanyName', price: 'Close', change: 'Change' },
 };
 type Market = keyof typeof feeds;
 const closeCache = new Map<Market, Promise<Feed>>();
@@ -33,7 +34,7 @@ async function closeRows(market: Market): Promise<Row[]> {
       const rows = csv.split(/\r?\n/).flatMap(line => {
         const cells = line.match(/"(?:[^"]|"")*"/g)?.map(cell => cell.slice(1, -1).replaceAll('""', '"'));
         if (!cells || cells.length !== 11) return [];
-        return [{ Date: cells[0], Code: cells[1], Name: cells[2], ClosingPrice: cells[8] }];
+        return [{ Date: cells[0], Code: cells[1], Name: cells[2], ClosingPrice: cells[8], Change: cells[9] }];
       });
       if (!rows.length) throw new Error('TWSE CSV');
       return rows;
@@ -56,7 +57,11 @@ async function closes(market: Market): Promise<Feed> {
       const symbol = String(row[feed.code] ?? '').trim();
       const price = Number(String(row[feed.price] ?? '').replaceAll(',', ''));
       if (!/^[0-9][0-9A-Z]{3,7}$/.test(symbol) || !Number.isFinite(price) || price <= 0) continue;
-      quotes[symbol] = { price, date: dateOnly(row.Date), name: String(row[feed.name] ?? '').trim(), source: market };
+      // 漲跌價差如 "+5.00"、"-3.5"、" 0.00"；解析不了就不提供前一日收盤
+      const change = /[-+]?\d+(?:\.\d+)?/.exec(String(row[feed.change] ?? '').replaceAll(',', ''))?.[0];
+      const prev = change === undefined ? undefined : Math.round((price - Number(change)) * 10_000) / 10_000;
+      quotes[symbol] = { price, date: dateOnly(row.Date), name: String(row[feed.name] ?? '').trim(), source: market,
+        prev: prev && prev > 0 ? prev : undefined };
     }
     if (!Object.keys(quotes).length) throw new Error(market);
     return { loaded: Date.now(), quotes };
@@ -110,8 +115,10 @@ async function mis(positions: Position[]): Promise<Map<string, Quote>> {
         const time = String(row.trade?.t ?? row.t ?? '');
         const price = [row.z, row.trade?.z].map(v => Number(v)).find(v => Number.isFinite(v) && v > 0);
         if (!date || !price || !/^\d{2}:\d{2}:\d{2}$/.test(time)) continue;
+        const prev = Number(row.y);
         quotes.set(`${row.ex === 'otc' ? 'TPEX' : 'TWSE'}:${row.c}`, {
           price, date, name: String(row.n ?? ''), source: 'MIS', tradedAt: new Date(`${date}T${time}+08:00`).toISOString(),
+          prev: Number.isFinite(prev) && prev > 0 ? prev : undefined,
         });
       }
     } catch { /* MIS 無法使用時改用其他來源 */ }
@@ -132,12 +139,26 @@ Deno.serve(async (request) => {
     const response = await fetch(url + '/rest/v1/rpc/ledger_summary',
       { method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(8000) });
     if (!response.ok) return json({ message: '無法讀取家庭帳簿' }, response.status >= 500 ? 502 : 403);
-    const summary = await response.json() as { positions: Record<string, Position> };
+    const valid = (p: { market: string; symbol: string }) => ['TWSE', 'TPEX'].includes(p.market) && /^[0-9][0-9A-Z]{3,7}$/.test(p.symbol);
     const unique = new Map<string, Position>();
-    for (const position of Object.values(summary.positions)) {
-      if (position.shares > 0 && ['TWSE', 'TPEX'].includes(position.market) &&
-          /^[0-9][0-9A-Z]{3,7}$/.test(position.symbol)) {
-        unique.set(position.market + ':' + position.symbol, position);
+    // { lookup: { market, symbol } }：新增觀察股票前查單一代號（確認存在並取得名稱）
+    const lookup = (await request.json().catch(() => ({})))?.lookup;
+    if (lookup) {
+      const target = { market: String(lookup.market ?? ''), symbol: String(lookup.symbol ?? '').toUpperCase(), shares: 0 };
+      if (!valid(target)) return json({ message: '請檢查股票代號與市場' }, 400);
+      unique.set(target.market + ':' + target.symbol, target);
+    } else {
+      const summary = await response.json() as { positions: Record<string, Position> };
+      for (const position of Object.values(summary.positions)) {
+        if (position.shares > 0 && valid(position)) unique.set(position.market + ':' + position.symbol, position);
+      }
+      // 觀察清單（尚未執行 watchlist.sql 時略過）
+      const watch = await fetch(url + '/rest/v1/rpc/watch_settings',
+        { method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(8000) }).catch(() => null);
+      const items = watch?.ok ? ((await watch.json()) as { items: { market: string; symbol: string }[] }).items : [];
+      for (const item of items ?? []) {
+        const id = item.market + ':' + item.symbol;
+        if (valid(item) && !unique.has(id)) unique.set(id, { market: item.market, symbol: item.symbol, shares: 0 });
       }
     }
     const positions = [...unique.values()];
@@ -163,8 +184,13 @@ Deno.serve(async (request) => {
       // 盤中優先富果，其次 MIS；官方收盤日期不比即時資料舊時（已更新到當日）改用官方收盤
       const current = recent?.date === today ? recent : realtime.get(id);
       const quote = close && (!current || (close.date ?? '') >= (current.date ?? '')) ? close : current;
-      if (quote) quotes[id] = { ...quote, name: quote.name || close?.name || '' };
+      if (!quote) continue;
+      // 富果報價沒有前一日收盤：同日的 MIS 有就用它，否則用日期較舊的官方收盤
+      const sameDayMis = realtime.get(id)?.date === quote.date ? realtime.get(id) : undefined;
+      const prev = quote.prev ?? sameDayMis?.prev ?? (close && (close.date ?? '') < (quote.date ?? '') ? close.price : undefined);
+      quotes[id] = { ...quote, name: quote.name || close?.name || '', prev };
     }
+    if (lookup) return json({ quote: Object.values(quotes)[0] ?? null });
     return json({ quotes });
   } catch {
     return json({ message: '行情服務暫時無法查詢' }, 502);

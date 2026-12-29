@@ -91,6 +91,21 @@ curl -i -X POST 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/quotes'
 
 推播訊息會計入 LINE 官方帳號方案的每月免費額度，請依方案頁確認數量。證交所 MIS 不是正式公開 API，格式可能變動。
 
+## 6｜觀察清單與趨勢通知（選用）
+
+「觀察清單」分頁可加入尚未持有的股票，查看現價、當日漲跌與走勢圖（當日／當週／當月／3 個月）。可設定趨勢通知：連續 N 日下跌或上漲且累計幅度 ≥ X%，或 N 日內累計漲跌幅 ≥ X%。每個交易日收盤後檢查一次，同一波走勢只通知一次，通知送到第 5 節設定的 LINE Bot 與通知對象。
+
+1. 先完成第 5 節，再到 **SQL Editor** 執行 `supabase/watchlist.sql` 一次。
+2. 重新部署這次有修改的 Function：
+
+   ```sh
+   npx supabase functions deploy alerts --no-verify-jwt --use-api
+   npx supabase functions deploy quotes --no-verify-jwt --use-api
+   npx supabase functions deploy history --no-verify-jwt --use-api
+   ```
+
+3. 把 `supabase/setup-watch-cron.sql` 的 `YOUR_PROJECT_REF` 換成專案代號，再到 SQL Editor 執行一次。排程在台灣時間平日 13:40 與 14:40 各執行一次，第二次為備援。
+
 ## 第一版帳務規則
 
 - 各歸屬只有一個台幣現金餘額。帳內交割直接計入該餘額。外部資金只更新股票持倉及損益。

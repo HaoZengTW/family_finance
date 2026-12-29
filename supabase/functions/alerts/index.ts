@@ -1,4 +1,5 @@
-// 股票通知：pg_cron 每 5 分鐘呼叫（x-cron-secret），或由後台登入使用者送測試通知（{ test: true }）。
+// 股票通知：pg_cron 每 5 分鐘呼叫（x-cron-secret）檢查持股報酬率；收盤後以 { job: 'watch' } 呼叫檢查觀察清單趨勢；
+// 或由後台登入使用者送測試通知（{ test: true }）。
 
 // ── service role RPC 與 LINE Messaging API（每支 Function 單檔，方便部署）──
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -178,6 +179,125 @@ async function runJob() {
   return { checked: updates.length, sent };
 }
 
+// ── 觀察清單趨勢通知（每日收盤後） ──
+type WatchRule = { id: number; market: string; symbol: string; name: string; kind: 'streak' | 'window';
+  direction: 'up' | 'down' | 'either'; days: number; pct: number; triggered: boolean; last_evaluated: string | null };
+type WatchContext = { household_id: string; bot_id: number | null; rules: WatchRule[] | null };
+type Close = { t: string; p: number };
+const pad = (n: number) => String(n).padStart(2, '0');
+
+// 台灣時間平日 13:35 之後（收盤價已確定）
+function afterClose() {
+  const now = new Date(Date.now() + 8 * 3600_000);
+  const weekday = now.getUTCDay();
+  return weekday >= 1 && weekday <= 5 && now.getUTCHours() * 60 + now.getUTCMinutes() >= 815;
+}
+
+// 某個月份的每日收盤價（證交所／櫃買中心）
+async function monthly(market: string, symbol: string, year: number, month: number): Promise<Close[]> {
+  const url = market === 'TWSE'
+    ? `https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${year}${pad(month)}01&stockNo=${symbol}&response=json`
+    : `https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock?code=${symbol}&date=${year}/${pad(month)}/01&response=json`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error(market);
+  const data = await response.json();
+  const rows: unknown[][] = market === 'TWSE' ? (data.stat === 'OK' ? data.data ?? [] : []) : data.tables?.[0]?.data ?? [];
+  return rows.flatMap(row => {
+    const match = /^(\d{2,3})\/(\d{2})\/(\d{2})$/.exec(String(row[0] ?? '').trim());
+    const p = positive(String(row[6] ?? '').replaceAll(',', ''));
+    return match && p ? [{ t: `${Number(match[1]) + 1911}-${match[2]}-${match[3]}`, p }] : [];
+  });
+}
+
+// 最近約 3 個月的每日收盤，若官方資料還沒有今天，補上 MIS 的今日收盤
+async function dailyCloses(market: string, symbol: string, today: string, todayClose: number | undefined) {
+  const [year, month] = today.split('-').map(Number);
+  const months = [0, 1, 2].map(back => {
+    const index = year * 12 + (month - 1) - back;
+    return [Math.floor(index / 12), index % 12 + 1];
+  }).reverse();
+  const rows: Close[] = [];
+  for (const [y, m] of months) rows.push(...await monthly(market, symbol, y, m)); // 依序抓，避免對官方網站過度請求
+  if (rows.at(-1)?.t !== today && todayClose) rows.push({ t: today, p: todayClose });
+  return rows;
+}
+
+// 回傳條件是否成立，以及 N 日累計漲跌幅（%）
+function evaluateWatch(rule: WatchRule, closes: Close[]) {
+  const n = Number(rule.days);
+  const c = closes.map(row => row.p);
+  const last = c.length - 1;
+  if (last < n) return null;
+  const change = Math.round((c[last] - c[last - n]) / c[last - n] * 10_000) / 100;
+  const pct = Number(rule.pct);
+  if (rule.kind === 'streak') {
+    const sign = rule.direction === 'down' ? -1 : 1;
+    let streak = true;
+    for (let i = 0; i < n; i++) if (sign * (c[last - i] - c[last - i - 1]) <= 0) streak = false;
+    return { hit: streak && sign * change >= pct, change, close: c[last] };
+  }
+  const hit = rule.direction === 'down' ? change <= -pct : rule.direction === 'up' ? change >= pct : Math.abs(change) >= pct;
+  return { hit, change, close: c[last] };
+}
+
+function watchMessage(rule: WatchRule, change: number, close: number) {
+  const head = `${rule.symbol}${rule.name ? ' ' + rule.name : ''}`;
+  const icon = change < 0 ? '📉' : '📈';
+  const word = { up: '漲', down: '跌', either: '漲跌' }[rule.direction];
+  const condition = rule.kind === 'streak'
+    ? `連續 ${rule.days} 日${word}，累計${word}幅 ≥ ${Number(rule.pct)}%`
+    : `${rule.days} 日內累計${word}幅 ≥ ${Number(rule.pct)}%`;
+  return text([`${icon}【觀察股票】${head}`, `${rule.days} 日累計 ${signed(change)}（條件：${condition}）`, `收盤 ${close}`].join('\n'));
+}
+
+async function runWatchJob() {
+  const today = taipeiDate();
+  const contexts = await serviceRpc<WatchContext[]>('watch_job_context');
+  const all = contexts.flatMap(ctx => ctx.rules ?? []).filter(rule => rule.last_evaluated !== today);
+  const symbols = [...new Map(all.map(rule => [`${rule.market}:${rule.symbol}`, { market: rule.market, symbol: rule.symbol }])).values()];
+  if (!symbols.length) return { checked: 0, sent: 0 };
+  const todayQuotes = await mis(symbols, today);
+  // 今天沒有任何成交資料，視為非交易日
+  if (!todayQuotes.size) return { skipped: 'no trading today' };
+  const series = new Map<string, Close[]>();
+  for (const s of symbols) {
+    const id = `${s.market}:${s.symbol}`;
+    const closes = await dailyCloses(s.market, s.symbol, today, todayQuotes.get(id)?.price).catch(() => null);
+    if (closes?.at(-1)?.t === today) series.set(id, closes);
+  }
+  const updates: Record<string, unknown>[] = [];
+  let sent = 0;
+  for (const ctx of contexts) {
+    const pending: { rule: WatchRule; result: { hit: boolean; change: number; close: number } }[] = [];
+    const messages = [];
+    for (const rule of ctx.rules ?? []) {
+      if (rule.last_evaluated === today) continue;
+      const closes = series.get(`${rule.market}:${rule.symbol}`);
+      const result = closes && evaluateWatch(rule, closes);
+      if (!result) continue;
+      if (result.hit && !rule.triggered) {
+        messages.push(watchMessage(rule, result.change, result.close));
+        pending.push({ rule, result });
+      } else {
+        updates.push({ id: rule.id, triggered: result.hit, change: result.change, close: result.close, evaluated: today, notified: false });
+      }
+    }
+    if (messages.length) {
+      const creds = ctx.bot_id ? await credentials(ctx.bot_id) : null;
+      const ok = creds ? await push(creds.token, creds.recipients, messages) : false;
+      if (ok) sent += messages.length;
+      // 傳送失敗時不記錄今天已檢查，14:40 的備援排程會再試
+      for (const { rule, result } of pending) {
+        updates.push(ok
+          ? { id: rule.id, triggered: true, change: result.change, close: result.close, evaluated: today, notified: true }
+          : { id: rule.id, triggered: false, change: result.change, close: result.close, evaluated: null, notified: false });
+      }
+    }
+  }
+  if (updates.length) await serviceRpc('watch_job_update', { p_updates: updates });
+  return { checked: updates.length, sent };
+}
+
 // 後台「傳送測試通知」：以使用者身分確認家庭成員資格與使用中的 Bot
 async function sendTest(token: string, apikey: string) {
   const response = await fetch(SUPABASE_URL + '/rest/v1/rpc/alert_settings', {
@@ -202,6 +322,8 @@ Deno.serve(async (request) => {
     const cronSecret = request.headers.get('x-cron-secret');
     if (cronSecret) {
       if (!await serviceRpc<boolean>('alert_cron_ok', { p_secret: cronSecret })) return json({ message: 'unauthorized' }, 401);
+      const job = (await request.json().catch(() => ({})))?.job;
+      if (job === 'watch') return json(afterClose() ? await runWatchJob() : { skipped: 'before close' });
       if (!marketOpen()) return json({ skipped: 'market closed' });
       return json(await runJob());
     }

@@ -42,6 +42,7 @@
         <button type="button" id="ledger-tab" aria-controls="ledger" aria-pressed="true" data-i18n="tabLedger">交易紀錄</button>
         <button type="button" id="dashboard-tab" aria-controls="dashboard" aria-pressed="false" data-i18n="tabDashboard">持有總覽</button>
         <button type="button" id="alerts-tab" aria-controls="alerts" aria-pressed="false" data-i18n="tabAlerts">通知設定</button>
+        <button type="button" id="watch-tab" aria-controls="watch" aria-pressed="false" data-i18n="tabWatch">觀察清單</button>
       </nav>
       <section id="ledger">
         <div class="intro"><p class="eyebrow" data-i18n="ledgerEyebrow">01 / 交易紀錄</p><h1 data-i18n="ledgerTitle">登錄交易</h1><p class="muted" data-i18n="ledgerIntro">選好日期與歸屬後，可一次記錄多筆明細。</p></div>
@@ -117,6 +118,47 @@
             <label><span data-i18n="ruleTarget">目標報酬率（%）</span><input name="target" type="number" min="-99.99" max="10000" step=".01" inputmode="decimal" required></label>
             <label class="check"><input name="enabled" type="checkbox" checked><span data-i18n="ruleEnabled">啟用</span></label>
             <button class="primary" data-i18n="saveRule">儲存條件</button>
+          </form>
+        </section>
+      </section>
+      <section id="watch" hidden>
+        <div class="intro"><p class="eyebrow" data-i18n="watchEyebrow">04 / 觀察清單</p><h1 data-i18n="watchTitle">待觀察股票</h1><p class="muted" data-i18n="watchIntro">追蹤還沒持有、想觀察的股票。點一下股票可以展開走勢圖。</p></div>
+        <div class="dashboard-tools"><span></span><button type="button" id="watch-refresh" class="quiet" data-i18n="watchRefresh">更新行情</button></div>
+        <p id="watch-status" role="status" class="feedback"></p>
+        <section class="card holdings">
+          <h2 data-i18n="watchListTitle">觀察股票</h2>
+          <form id="watch-form" class="grid alert-form">
+            <label><span data-i18n="market">市場</span><select name="market"><option value="TWSE" data-i18n="twse">上市 TWSE</option><option value="TPEX" data-i18n="tpex">上櫃 TPEx</option></select></label>
+            <label><span data-i18n="symbol">股票代號</span><input name="symbol" maxlength="8" pattern="[0-9][0-9A-Za-z]{3,7}" placeholder="如 2330、0050" data-i18n-placeholder="symbolHint" required></label>
+            <button class="primary" data-i18n="watchAdd">加入觀察</button>
+          </form>
+          <p id="watch-note" class="muted"></p>
+          <div class="table-scroll">
+            <table class="watch-table">
+              <thead><tr><th data-i18n="thStock">股票</th><th data-i18n="thLast">現價</th><th data-i18n="thChange">漲跌</th><th data-i18n="thChangePct">漲跌幅</th><th data-i18n="thSource">行情來源與時間</th><th data-i18n="thWatchRules">趨勢通知</th><th data-i18n="thActions">操作</th></tr></thead>
+              <tbody id="watch-body"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card alerts-card">
+          <h2 data-i18n="watchRulesTitle">趨勢通知條件</h2>
+          <p class="muted" data-i18n="watchRulesHint">每個交易日收盤後（約 13:40）用每日收盤價檢查一次，通知會送到「通知設定」中使用中的 Bot 與通知對象。同一波走勢只通知一次，條件不成立後才會重新判斷。</p>
+          <div id="watch-rule-list" class="alert-list"></div>
+          <form id="watch-rule-form" class="grid alert-form">
+            <input type="hidden" name="id">
+            <label class="wide"><span data-i18n="watchRuleStock">觀察股票</span><select name="watch" required></select></label>
+            <label><span data-i18n="watchRuleType">條件類型</span><select name="type">
+              <option value="streak:down" data-i18n="watchType_streak_down">連續 N 日下跌</option>
+              <option value="streak:up" data-i18n="watchType_streak_up">連續 N 日上漲</option>
+              <option value="window:down" data-i18n="watchType_window_down">N 日內累計下跌</option>
+              <option value="window:up" data-i18n="watchType_window_up">N 日內累計上漲</option>
+              <option value="window:either" data-i18n="watchType_window_either">N 日內累計漲跌（任一方向）</option>
+            </select></label>
+            <label><span data-i18n="watchRuleDays">天數 N（交易日）</span><input name="days" type="number" min="1" max="20" step="1" value="3" inputmode="numeric" required></label>
+            <label><span data-i18n="watchRulePct">幅度 X（%）</span><input name="pct" type="number" min=".01" max="100" step=".01" inputmode="decimal" required></label>
+            <label class="check"><input name="enabled" type="checkbox" checked><span data-i18n="ruleEnabled">啟用</span></label>
+            <button class="primary" id="watch-rule-save" data-i18n="watchRuleAdd">新增條件</button>
+            <button type="button" class="quiet" id="watch-rule-cancel" hidden data-i18n="cancelEdit">取消編輯</button>
           </form>
         </section>
       </section>

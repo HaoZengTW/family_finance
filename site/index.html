@@ -128,8 +128,8 @@
         <section class="card holdings">
           <h2 data-i18n="watchListTitle">觀察股票</h2>
           <form id="watch-form" class="grid alert-form">
-            <label><span data-i18n="market">市場</span><select name="market"><option value="TWSE" data-i18n="twse">上市 TWSE</option><option value="TPEX" data-i18n="tpex">上櫃 TPEx</option></select></label>
-            <label><span data-i18n="symbol">股票代號</span><input name="symbol" maxlength="8" pattern="[0-9][0-9A-Za-z]{3,7}" placeholder="如 2330、0050" data-i18n-placeholder="symbolHint" required></label>
+            <label><span data-i18n="market">市場</span><select name="market"><option value="TWSE" data-i18n="twse">上市 TWSE</option><option value="TPEX" data-i18n="tpex">上櫃 TPEx</option><option value="GOLD" data-i18n="goldMarket">黃金（國際金價換算）</option></select></label>
+            <label class="watch-symbol"><span data-i18n="symbol">股票代號</span><input name="symbol" maxlength="8" pattern="[0-9][0-9A-Za-z]{3,7}" placeholder="如 2330、0050" data-i18n-placeholder="symbolHint" required></label>
             <button class="primary" data-i18n="watchAdd">加入觀察</button>
           </form>
           <p id="watch-note" class="muted"></p>
@@ -173,6 +173,8 @@
           <option value="deposit" data-i18n="deposit">現金存入</option><option value="withdraw" data-i18n="withdraw">現金提領</option>
           <option value="buy" data-i18n="buy">股票買進</option><option value="sell" data-i18n="sell">股票賣出</option>
           <option value="opening_cash" data-i18n="opening_cash">期初現金</option><option value="opening_stock" data-i18n="opening_stock">期初持股</option>
+          <option value="gold_buy" data-i18n="gold_buy">黃金買進</option><option value="gold_sell" data-i18n="gold_sell">黃金賣出</option>
+          <option value="opening_gold" data-i18n="opening_gold">期初黃金</option>
         </select></label>
         <button type="button" class="remove quiet" data-i18n="remove">移除此明細</button>
       </div>
@@ -189,6 +191,13 @@
         <label class="fee"><span data-i18n="fee">手續費</span><input name="fee" type="number" min="0" max="100000000" step=".01" inputmode="decimal" placeholder="0"></label>
         <label class="tax" hidden><span data-i18n="tax">交易稅</span><input name="tax" type="number" min="0" max="100000000" step=".01" inputmode="decimal" placeholder="0"></label>
         <label class="funding"><span data-i18n="funding">交割現金</span><select name="funding"><option value="ledger" data-i18n="fundingLedger">同歸屬的帳內現金</option><option value="external" data-i18n="fundingExternal">外部資金</option></select></label>
+      </div>
+      <div class="gold-fields grid" hidden>
+        <label><span data-i18n="goldUnit">重量單位</span><select name="goldUnit"><option value="gram" data-i18n="unitGram">公克</option><option value="qian" data-i18n="unitQian">台錢（3.75 公克）</option></select></label>
+        <label><span class="gold-qty-label">重量（公克）</span><input name="goldQty" type="number" min=".0001" max="1000000" step=".0001" inputmode="decimal" required></label>
+        <label><span class="gold-price-label">每公克成交價</span><input name="goldPrice" type="number" min=".0001" max="100000000" step=".0001" inputmode="decimal" required></label>
+        <label class="gold-fee"><span data-i18n="fee">手續費</span><input name="goldFee" type="number" min="0" max="100000000" step=".01" inputmode="decimal" placeholder="0"></label>
+        <label class="gold-funding"><span data-i18n="funding">交割現金</span><select name="goldFunding"><option value="ledger" data-i18n="fundingLedger">同歸屬的帳內現金</option><option value="external" data-i18n="fundingExternal">外部資金</option></select></label>
       </div>
       <p class="preview muted" hidden></p>
       <label><span data-i18n="note">備註</span><input name="note" maxlength="300" placeholder="選填" data-i18n-placeholder="optional"></label>

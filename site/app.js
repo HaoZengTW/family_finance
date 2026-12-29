@@ -21,6 +21,8 @@ function makeFormatters() {
 makeFormatters();
 const taipeiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const isStock = kind => ['buy', 'sell', 'opening_stock'].includes(kind);
+const isGold = kind => ['gold_buy', 'gold_sell', 'opening_gold'].includes(kind);
+const QIAN_GRAMS = 3.75; // 一台錢 = 3.75 公克
 
 let member;
 let requestId;
@@ -190,6 +192,14 @@ function readItem(row) {
   const f = fields(row);
   const kind = f.kind.value;
   const base = { kind, note: f.note.value.trim() };
+  if (isGold(kind)) {
+    // 存「數量＋單位＋每單位價格」，持有量由資料庫換算成公克
+    return {
+      ...base, unit: f.goldUnit.value, quantity: Number(f.goldQty.value), price: Number(f.goldPrice.value),
+      fee: kind === 'opening_gold' ? 0 : Number(f.goldFee.value),
+      funding: kind === 'opening_gold' ? 'external' : f.goldFunding.value,
+    };
+  }
   if (!isStock(kind)) return { ...base, amount: Number(f.amount.value) };
   const shares = Number(f.quantity.value) * (f.unit.value === 'lot' ? Number(f.lotSize.value) : 1);
   return {
@@ -205,9 +215,15 @@ function updateFields(row) {
   const f = fields(row);
   const kind = f.kind.value;
   const stock = isStock(kind);
+  const gold = isGold(kind);
   const opening = kind === 'opening_stock';
-  setFields(row.querySelector('.cash-fields'), !stock);
+  setFields(row.querySelector('.cash-fields'), !stock && !gold);
   setFields(row.querySelector('.stock-fields'), stock);
+  setFields(row.querySelector('.gold-fields'), gold);
+  if (gold) {
+    updateGoldFields(row, f, kind);
+    return;
+  }
   setFields(row.querySelector('.lot-size'), stock && f.unit.value === 'lot');
   setFields(row.querySelector('.fee'), stock && !opening);
   setFields(row.querySelector('.tax'), kind === 'sell');
@@ -227,6 +243,28 @@ function updateFields(row) {
       funding: t(item.funding === 'external' ? 'settleExternal' : 'settleLedger'), net: money.format(net),
     });
   f.quantity.setCustomValidity(stock && item.shares > 100_000_000 ? t('maxShares') : '');
+}
+
+function updateGoldFields(row, f, kind) {
+  const opening = kind === 'opening_gold';
+  const qian = f.goldUnit.value === 'qian';
+  setFields(row.querySelector('.gold-fee'), !opening);
+  setFields(row.querySelector('.gold-funding'), !opening);
+  row.querySelector('.gold-qty-label').textContent = t(qian ? 'goldQtyQian' : 'goldQtyGram');
+  row.querySelector('.gold-price-label').textContent = t(opening ? (qian ? 'goldOpeningPriceQian' : 'goldOpeningPriceGram') : (qian ? 'goldPriceQian' : 'goldPriceGram'));
+  f.goldPrice.min = opening ? '0' : '.0001';
+  const item = readItem(row);
+  const grams = item.quantity * (qian ? QIAN_GRAMS : 1);
+  const gross = Math.round(item.quantity * item.price * 100 + 1e-8) / 100;
+  const net = kind === 'gold_sell' ? gross - item.fee : gross + item.fee;
+  const preview = row.querySelector('.preview');
+  preview.hidden = !item.quantity || !f.goldPrice.value;
+  preview.textContent = opening
+    ? t('previewGoldOpening', { grams: number.format(grams), gross: money.format(gross) })
+    : t('previewGold', {
+      grams: number.format(grams), gross: money.format(gross),
+      funding: t(item.funding === 'external' ? 'settleExternal' : 'settleLedger'), net: money.format(net),
+    });
 }
 
 function updateItemCount() {
@@ -295,6 +333,11 @@ function describe(item) {
     const fees = item.fee ? ' · ' + t('descFee', { v: money.format(item.fee) }) : '';
     const tax = item.tax ? ' · ' + t('descTax', { v: money.format(item.tax) }) : '';
     detail += t('descStock', { market: item.market, symbol: item.symbol, shares: number.format(item.shares), price: number.format(item.price) }) + fees + tax + funding;
+  } else if (isGold(item.kind)) {
+    const funding = item.kind === 'opening_gold' ? '' : ' · ' + t(item.funding === 'external' ? 'fundingExternal' : 'settleLedger');
+    const fees = item.fee ? ' · ' + t('descFee', { v: money.format(item.fee) }) : '';
+    const unit = t(item.unit === 'qian' ? 'unitQianShort' : 'unitGramShort');
+    detail += t('descGold', { qty: number.format(item.quantity), unit, price: number.format(item.price) }) + fees + funding;
   } else detail += money.format(item.amount);
   return detail + (item.note ? ' · ' + item.note : '');
 }
@@ -357,6 +400,7 @@ $('next').addEventListener('click', () => { offset += 20; loadHistory(); });
 
 // 行情來源與時間（持股明細與觀察清單共用）
 function quoteSource(q) {
+  if (q?.source === 'GOLD') return t('goldSource', { time: quoteTime.format(new Date(q.tradedAt)) });
   if (q?.tradedAt) return t(q.source === 'MIS' ? 'misLive' : 'intraday', { time: quoteTime.format(new Date(q.tradedAt)) });
   return q ? t(q.source === 'TWSE' ? 'closeTWSE' : 'closeTPEX', { date: q.date ?? t('noDate') }) : t('noQuote');
 }
@@ -393,8 +437,10 @@ function renderDashboard() {
       unrealized += profit;
     }
     const source = quoteSource(q);
+    const gold = p.market === 'GOLD';
     const values = [
-      `${p.symbol} ${q?.name ?? ''} · ${p.market}`.trim(), t(p.owner), number.format(p.shares),
+      gold ? t('goldName') : `${p.symbol} ${q?.name ?? ''} · ${p.market}`.trim(), t(p.owner),
+      gold ? `${number.format(p.shares)} ${t('unitGramShort')}` : number.format(p.shares),
       number.format(p.cost / p.shares), money.format(p.cost), q ? number.format(q.price) : '—',
       value === null ? '—' : money.format(value), profitText(profit, p.cost), source,
     ];
@@ -511,15 +557,19 @@ function svg(tag, attrs = {}, text) {
 function drawChart(body, data, cost) {
   const points = data.points ?? [];
   if (points.length < 2) {
-    body.replaceChildren(element('p', t(data.range === 'day' ? 'chartNoIntraday' : 'chartEmpty'), 'muted'));
+    const empty = data.source === 'GOLD' ? 'chartGoldEmpty' : data.range === 'day' ? 'chartNoIntraday' : 'chartEmpty';
+    body.replaceChildren(element('p', t(empty), 'muted'));
     return;
   }
-  const label = data.range === 'day' ? point => clock.format(new Date(point.t)) : point => point.t.slice(5).replace('-', '/');
+  // 日期（YYYY-MM-DD）顯示 MM/DD；時間點（ISO）在當日顯示時:分，其他期間顯示 MM/DD 時:分（台灣時間）
+  const taipeiDay = iso => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 10).replace('-', '/');
+  const label = point => point.t.length <= 10 ? point.t.slice(5).replace('-', '/')
+    : data.range === 'day' ? clock.format(new Date(point.t)) : `${taipeiDay(point.t)} ${clock.format(new Date(point.t))}`;
   const first = points[0].p;
   const last = points.at(-1).p;
   const change = (last - first) / first;
   const tone = profitClass(last - first) ?? 'flat';
-  const source = t({ TWSE: 'srcTWSE', TPEX: 'srcTPEX', Fugle: 'srcFugle' }[data.source] ?? 'srcTWSE');
+  const source = t({ TWSE: 'srcTWSE', TPEX: 'srcTPEX', Fugle: 'srcFugle', GOLD: 'srcGold' }[data.source] ?? 'srcTWSE');
   const head = element('p', undefined, 'chart-head');
   head.append(
     element('strong', t('chartLast', { v: number.format(last) })), ' · ',
@@ -733,7 +783,8 @@ function renderAlerts() {
   // 持股選單：目前持有的股票，加上已有規則但已出清的
   const select = $('rule-form').elements.holding;
   const previous = select.value;
-  const held = Object.values(snapshot?.positions ?? {}).filter(p => p.shares > 0);
+  // 報酬率通知目前只支援股票
+  const held = Object.values(snapshot?.positions ?? {}).filter(p => p.shares > 0 && p.market !== 'GOLD');
   const options = new Map([...held, ...rules].map(item => [holdingKey(item), item]));
   select.replaceChildren(...[...options.values()].map(item => {
     const option = element('option', holdingName(item));
@@ -840,7 +891,7 @@ async function watchAction(button, run, success) {
 }
 
 const watchKey = item => `${item.market}:${item.symbol}`;
-const watchName = item => `${item.symbol}${(prices[watchKey(item)]?.name || item.name) ? ' ' + (prices[watchKey(item)]?.name || item.name) : ''} · ${item.market}`;
+const watchName = item => item.market === 'GOLD' ? t('goldName') : `${item.symbol}${(prices[watchKey(item)]?.name || item.name) ? ' ' + (prices[watchKey(item)]?.name || item.name) : ''} · ${item.market}`;
 const watchRuleText = rule => t(`watchDesc_${rule.kind}_${rule.direction}`, { n: rule.days, x: number.format(Number(rule.pct)) });
 
 function renderWatch() {
@@ -948,13 +999,18 @@ function editWatchRule(item, rule) {
 }
 
 $('watch-refresh').addEventListener('click', loadWatch);
+// 選黃金時不需要股票代號
+$('watch-form').elements.market.addEventListener('change', event => {
+  const gold = event.currentTarget.value === 'GOLD';
+  setFields($('watch-form').querySelector('.watch-symbol'), !gold);
+});
 $('watch-rule-cancel').addEventListener('click', resetWatchRuleForm);
 
 $('watch-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
   const market = form.elements.market.value;
-  const symbol = form.elements.symbol.value.trim().toUpperCase();
+  const symbol = market === 'GOLD' ? 'XAU' : form.elements.symbol.value.trim().toUpperCase();
   const button = form.querySelector('button');
   button.disabled = true;
   feedback('watch-status', t('watchLooking'));
@@ -962,10 +1018,11 @@ $('watch-form').addEventListener('submit', async event => {
     // 先查報價確認代號存在，並取得股票名稱
     const { quote } = await api.lookupQuote(market, symbol);
     if (!quote) {
-      feedback('watch-status', t('watchNotFound', { symbol }), true);
+      feedback('watch-status', market === 'GOLD' ? t('goldUnavailable') : t('watchNotFound', { symbol }), true);
       return;
     }
-    const ok = await watchAction(null, () => api.addWatch(market, symbol, quote.name), t('watchAdded', { name: `${symbol} ${quote.name}`.trim() }));
+    const label = market === 'GOLD' ? t('goldName') : `${symbol} ${quote.name}`.trim();
+    const ok = await watchAction(null, () => api.addWatch(market, symbol, quote.name), t('watchAdded', { name: label }));
     if (ok) form.elements.symbol.value = '';
   } catch (error) {
     errorFeedback('watch-status', error);

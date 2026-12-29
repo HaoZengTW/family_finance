@@ -1,6 +1,7 @@
 // 股價走勢：當日（富果 5 分線）、當週／當月／3 個月（證交所／櫃買中心每日收盤）
+// 黃金（GOLD:XAU）：當日、當週用每小時金價紀錄；當月、3 個月用每日金價紀錄
 type Point = { t: string; p: number };
-type Market = 'TWSE' | 'TPEX';
+type Market = 'TWSE' | 'TPEX' | 'GOLD';
 type Range = 'day' | 'week' | 'month' | 'quarter';
 const cache = new Map<string, { until: number; result: Promise<Point[]> }>();
 const cors = {
@@ -91,6 +92,34 @@ async function points(market: Market, symbol: string, range: Range) {
   const inRange = rows.filter(row => row.t >= from && row.t <= today);
   return { source: market, points: base ? [base, ...inRange] : inRange };
 }
+// 黃金走勢：以登入者身分讀取 gold_prices／gold_daily（資料從部署後開始累積）
+async function goldPoints(range: Range, url: string, headers: Record<string, string>) {
+  const get = async (path: string) => {
+    const response = await fetch(`${url}/rest/v1/${path}`, { headers, signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error('gold');
+    return response.json() as Promise<Record<string, unknown>[]>;
+  };
+  const today = taipeiDate();
+  if (range === 'day' || range === 'week') {
+    let since = new Date(Date.now() - 86_400_000).toISOString();
+    if (range === 'week') {
+      const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
+      since = new Date(Date.parse(today + 'T00:00:00+08:00') - ((weekday + 6) % 7) * 86_400_000).toISOString();
+    }
+    const rows = await get(`gold_prices?select=at,twd_per_gram&at=gte.${encodeURIComponent(since)}&order=at.asc&limit=1000`);
+    return { source: 'GOLD', points: rows.map(row => ({ t: new Date(String(row.at)).toISOString(), p: Number(row.twd_per_gram) })) };
+  }
+  const start = new Date(today + 'T00:00:00Z');
+  if (range === 'quarter') start.setUTCMonth(start.getUTCMonth() - 3);
+  else start.setUTCDate(1);
+  const from = start.toISOString().slice(0, 10);
+  const [base, rows] = await Promise.all([
+    get(`gold_daily?select=day,twd_per_gram&day=lt.${from}&order=day.desc&limit=1`),
+    get(`gold_daily?select=day,twd_per_gram&day=gte.${from}&order=day.asc&limit=1000`),
+  ]);
+  const points = [...base, ...rows].map(row => ({ t: String(row.day), p: Number(row.twd_per_gram) }));
+  return { source: 'GOLD', points };
+}
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (request.method !== 'POST') return json({ message: 'POST only' }, 405);
@@ -98,8 +127,9 @@ Deno.serve(async (request) => {
   if (!token?.startsWith('Bearer ')) return json({ message: '請先登入' }, 401);
   const body = await request.json().catch(() => ({}));
   const { market, symbol, range } = body ?? {};
-  if (!['TWSE', 'TPEX'].includes(market) || !/^[0-9][0-9A-Z]{3,7}$/.test(String(symbol)) ||
-      !['day', 'week', 'month', 'quarter'].includes(range)) return json({ message: '查詢參數有誤' }, 400);
+  const stock = ['TWSE', 'TPEX'].includes(market) && /^[0-9][0-9A-Z]{3,7}$/.test(String(symbol));
+  const gold = market === 'GOLD' && symbol === 'XAU';
+  if ((!stock && !gold) || !['day', 'week', 'month', 'quarter'].includes(range)) return json({ message: '查詢參數有誤' }, 400);
   try {
     const url = Deno.env.get('SUPABASE_URL');
     const apikey = Deno.env.get('SUPABASE_ANON_KEY') ?? request.headers.get('apikey') ?? '';
@@ -110,6 +140,7 @@ Deno.serve(async (request) => {
       { headers, signal: AbortSignal.timeout(5000) });
     const rows = members.ok ? await members.json() : [];
     if (!rows?.length) return json({ message: '此帳號尚未加入家庭帳簿' }, 403);
+    if (gold) return json({ range, ...await goldPoints(range, url!, headers) });
     return json({ range, ...await points(market, symbol, range) });
   } catch {
     return json({ message: '股價走勢暫時無法查詢' }, 502);

@@ -106,6 +106,17 @@ curl -i -X POST 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/quotes'
 
 3. 把 `supabase/setup-watch-cron.sql` 的 `YOUR_PROJECT_REF` 換成專案代號，再到 SQL Editor 執行一次。排程在台灣時間平日 13:40 與 14:40 各執行一次，第二次為備援。
 
+## 7｜黃金買賣與金價追蹤（選用）
+
+1. 在 SQL Editor 執行 `supabase/gold.sql`（需先執行過 `alerts.sql`、`watchlist.sql`）。它會：
+   - 新增交易類型「黃金買進／黃金賣出／期初黃金」，可用公克或台錢（3.75 公克）輸入，持有量統一以公克計，成本用移動加權平均。
+   - 建立金價紀錄表 `gold_prices`（每小時）與 `gold_daily`（每個平日一筆日價）。
+   - 讓觀察清單可以加入黃金，套用同樣的趨勢通知條件。
+2. 重新部署 `alerts`、`quotes`、`history` 三支 Function（同第 2 節，記得 `--no-verify-jwt`）。
+3. 執行 `supabase/setup-gold-cron.sql`，排程每小時記錄一次金價。
+
+金價是「國際金價（gold-api.com，美元／盎司）× 美元匯率（open.er-api.com）」換算的台幣／公克，用來估算市值與趨勢，**會和銀行牌價有價差**。這兩個來源都不需要金鑰，但沒有免費的歷史資料，所以走勢圖從部署後才開始累積。
+
 ## 第一版帳務規則
 
 - 各歸屬只有一個台幣現金餘額。帳內交割直接計入該餘額。外部資金只更新股票持倉及損益。

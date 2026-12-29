@@ -36,7 +36,7 @@ const dict = {
     confirmVoid: '作廢這批交易後，現金與持股會重新計算。確定作廢？',
     intraday: '富果盤中 · {time}', misLive: '證交所即時 · {time}', closeTWSE: '證交所收盤 · {date}', closeTPEX: '櫃買中心收盤 · {date}',
     noDate: '日期未提供', noQuote: '報價暫缺',
-    mCash: '現金餘額', mCost: '持股總成本', mValue: '股票估計市值', mTotal: '現金＋股票', mUnrealized: '未實現損益', mRealized: '已實現損益',
+    mCash: '現金餘額', mCost: '持股總成本', mValue: '投資估計市值', mTotal: '現金＋投資', mUnrealized: '未實現損益', mRealized: '已實現損益',
     partial: '{v}（部分）', incomplete: '估值不完整',
     noHoldings: '目前沒有持股。', missingQuotes: '{n} 檔持倉缺少報價，已排除在估值之外。', negativeCash: '帳內現金為負，請核對期初金額與交割來源。',
     updating: '更新中…', updateFailed: '更新失敗。',
@@ -91,6 +91,16 @@ const dict = {
     watchLooking: '查詢股票中…', watchNotFound: '查不到 {symbol} 的報價，請確認代號與市場。', watchAdded: '已加入觀察：{name}',
     errWatchFormat: '請檢查股票代號與市場', errWatchMax: '觀察清單最多 50 檔', errWatchMissing: '找不到這檔觀察股票',
     errWatchRuleFormat: '趨勢通知條件格式有誤', errWatchRuleMax: '每檔最多 10 條趨勢通知條件', errWatchRuleMissing: '找不到這條趨勢通知條件',
+    // 黃金
+    gold_buy: '黃金買進', gold_sell: '黃金賣出', opening_gold: '期初黃金', goldUnit: '重量單位', unitGram: '公克', unitQian: '台錢（3.75 公克）',
+    goldQtyGram: '重量（公克）', goldQtyQian: '重量（台錢）', goldPriceGram: '每公克成交價', goldPriceQian: '每台錢成交價',
+    goldOpeningPriceGram: '期初每公克成本', goldOpeningPriceQian: '期初每台錢成本',
+    previewGold: '{grams} 公克 · 成交 {gross} · {funding} {net}', previewGoldOpening: '{grams} 公克 · 期初成本 {gross}',
+    descGold: '黃金 {qty} {unit} × {price} 元', unitGramShort: '公克', unitQianShort: '台錢',
+    goldName: '黃金（國際金價換算）', goldMarket: '黃金（國際金價換算）', goldSource: '國際金價換算 · {time}',
+    srcGold: '國際金價換算紀錄', chartGoldEmpty: '金價紀錄累積中：部署後每小時記錄一筆、每個平日記錄一筆日價，累積幾天後就能看到走勢。',
+    goldUnavailable: '目前查不到金價，請稍後再試。',
+    errGold: '請檢查黃金數量、單價及費用', errGoldShort: '黃金不足：{owner}，可賣 {held} 公克',
   },
   en: {
     title: 'Our Finance Book', language: 'Language', logout: 'Log out',
@@ -124,7 +134,7 @@ const dict = {
     confirmVoid: 'Voiding this batch will recalculate cash and holdings. Void it?',
     intraday: 'Fugle intraday · {time}', misLive: 'TWSE real-time · {time}', closeTWSE: 'TWSE close · {date}', closeTPEX: 'TPEx close · {date}',
     noDate: 'date not provided', noQuote: 'No quote',
-    mCash: 'Cash balance', mCost: 'Total cost', mValue: 'Est. stock value', mTotal: 'Cash + stocks', mUnrealized: 'Unrealized P/L', mRealized: 'Realized P/L',
+    mCash: 'Cash balance', mCost: 'Total cost', mValue: 'Est. investment value', mTotal: 'Cash + investments', mUnrealized: 'Unrealized P/L', mRealized: 'Realized P/L',
     partial: '{v} (partial)', incomplete: 'Incomplete valuation',
     noHoldings: 'No stock holdings.', missingQuotes: '{n} holding(s) have no quote and are excluded from the valuation.', negativeCash: 'Ledger cash is negative. Please check opening balances and settlement sources.',
     updating: 'Updating…', updateFailed: 'Update failed. ',
@@ -174,6 +184,15 @@ const dict = {
     watchLooking: 'Looking up stock…', watchNotFound: 'No quote found for {symbol}. Please check the symbol and market.', watchAdded: 'Added to watchlist: {name}',
     errWatchFormat: 'Please check the symbol and market', errWatchMax: 'The watchlist holds at most 50 stocks', errWatchMissing: 'Watched stock not found',
     errWatchRuleFormat: 'Invalid trend alert rule', errWatchRuleMax: 'At most 10 trend alert rules per stock', errWatchRuleMissing: 'Trend alert rule not found',
+    gold_buy: 'Buy gold', gold_sell: 'Sell gold', opening_gold: 'Opening gold', goldUnit: 'Weight unit', unitGram: 'Gram', unitQian: 'Tael-qian (3.75 g)',
+    goldQtyGram: 'Weight (g)', goldQtyQian: 'Weight (qian)', goldPriceGram: 'Price per gram', goldPriceQian: 'Price per qian',
+    goldOpeningPriceGram: 'Opening cost per gram', goldOpeningPriceQian: 'Opening cost per qian',
+    previewGold: '{grams} g · trade {gross} · {funding} {net}', previewGoldOpening: '{grams} g · opening cost {gross}',
+    descGold: 'Gold {qty} {unit} × NT${price}', unitGramShort: 'g', unitQianShort: 'qian',
+    goldName: 'Gold (international price)', goldMarket: 'Gold (international price)', goldSource: 'International gold price · {time}',
+    srcGold: 'Recorded international gold price', chartGoldEmpty: 'Gold prices are still being collected: one price per hour and one daily price each weekday since deployment. The chart will fill in after a few days.',
+    goldUnavailable: 'Gold price is unavailable right now. Please try again later.',
+    errGold: 'Please check the gold weight, price and fee', errGoldShort: 'Not enough gold: {owner}, {held} g available to sell',
   },
   vi: {
     title: 'Sổ tài chính của hai ta', language: 'Ngôn ngữ', logout: 'Đăng xuất',
@@ -207,7 +226,7 @@ const dict = {
     confirmVoid: 'Sau khi hủy lô giao dịch này, tiền mặt và cổ phiếu sẽ được tính lại. Bạn chắc chắn muốn hủy?',
     intraday: 'Fugle trong phiên · {time}', misLive: 'TWSE thời gian thực · {time}', closeTWSE: 'Giá đóng cửa TWSE · {date}', closeTPEX: 'Giá đóng cửa TPEx · {date}',
     noDate: 'không có ngày', noQuote: 'Chưa có giá',
-    mCash: 'Số dư tiền mặt', mCost: 'Tổng giá vốn', mValue: 'Giá trị cổ phiếu ước tính', mTotal: 'Tiền mặt + cổ phiếu', mUnrealized: 'Lãi/lỗ chưa thực hiện', mRealized: 'Lãi/lỗ đã thực hiện',
+    mCash: 'Số dư tiền mặt', mCost: 'Tổng giá vốn', mValue: 'Giá trị đầu tư ước tính', mTotal: 'Tiền mặt + đầu tư', mUnrealized: 'Lãi/lỗ chưa thực hiện', mRealized: 'Lãi/lỗ đã thực hiện',
     partial: '{v} (một phần)', incomplete: 'Định giá chưa đầy đủ',
     noHoldings: 'Hiện không có cổ phiếu.', missingQuotes: '{n} mã chưa có giá, không được tính vào định giá.', negativeCash: 'Tiền mặt trong sổ đang âm, vui lòng kiểm tra số dư đầu kỳ và nguồn thanh toán.',
     updating: 'Đang cập nhật…', updateFailed: 'Cập nhật thất bại. ',
@@ -257,6 +276,15 @@ const dict = {
     watchLooking: 'Đang tra cứu cổ phiếu…', watchNotFound: 'Không tìm thấy giá của {symbol}, vui lòng kiểm tra mã và thị trường.', watchAdded: 'Đã thêm vào theo dõi: {name}',
     errWatchFormat: 'Vui lòng kiểm tra mã cổ phiếu và thị trường', errWatchMax: 'Danh sách theo dõi tối đa 50 mã', errWatchMissing: 'Không tìm thấy cổ phiếu theo dõi',
     errWatchRuleFormat: 'Điều kiện thông báo xu hướng không hợp lệ', errWatchRuleMax: 'Mỗi mã tối đa 10 điều kiện', errWatchRuleMissing: 'Không tìm thấy điều kiện thông báo',
+    gold_buy: 'Mua vàng', gold_sell: 'Bán vàng', opening_gold: 'Vàng đầu kỳ', goldUnit: 'Đơn vị trọng lượng', unitGram: 'Gram', unitQian: 'Chỉ Đài (3,75 g)',
+    goldQtyGram: 'Trọng lượng (g)', goldQtyQian: 'Trọng lượng (chỉ)', goldPriceGram: 'Giá mỗi gram', goldPriceQian: 'Giá mỗi chỉ',
+    goldOpeningPriceGram: 'Giá vốn đầu kỳ mỗi gram', goldOpeningPriceQian: 'Giá vốn đầu kỳ mỗi chỉ',
+    previewGold: '{grams} g · khớp {gross} · {funding} {net}', previewGoldOpening: '{grams} g · giá vốn đầu kỳ {gross}',
+    descGold: 'Vàng {qty} {unit} × {price} TWD', unitGramShort: 'g', unitQianShort: 'chỉ',
+    goldName: 'Vàng (giá quốc tế quy đổi)', goldMarket: 'Vàng (giá quốc tế quy đổi)', goldSource: 'Giá vàng quốc tế quy đổi · {time}',
+    srcGold: 'Giá vàng quốc tế đã ghi nhận', chartGoldEmpty: 'Đang tích lũy dữ liệu giá vàng: mỗi giờ một lần và mỗi ngày thường một giá ngày kể từ khi triển khai. Biểu đồ sẽ có sau vài ngày.',
+    goldUnavailable: 'Hiện không lấy được giá vàng, vui lòng thử lại sau.',
+    errGold: 'Vui lòng kiểm tra trọng lượng, giá và phí của vàng', errGoldShort: 'Không đủ vàng: {owner}, có thể bán {held} g',
   },
 };
 
@@ -313,6 +341,7 @@ const serverErrors = {
   '尚未設定使用中的 Bot': 'errNoActiveBot', '尚未設定通知對象': 'errNoRecipients',
   'LINE 通知傳送失敗，請確認 Bot 設定': 'errPushFailed', '通知服務暫時無法使用': 'errAlertService',
   '請檢查股票代號與市場': 'errWatchFormat', '觀察清單最多 50 檔': 'errWatchMax', '找不到這檔觀察股票': 'errWatchMissing',
+  '請檢查黃金數量、單價及費用': 'errGold',
   '趨勢通知條件格式有誤': 'errWatchRuleFormat', '每檔最多 10 條趨勢通知條件': 'errWatchRuleMax', '找不到這條趨勢通知條件': 'errWatchRuleMissing',
 };
 
@@ -321,5 +350,7 @@ export function translateError(message) {
   if (serverErrors[message]) return t(serverErrors[message]);
   const shares = /^持股不足：(\S+) (\S+)，可賣 (\S+) 股$/.exec(message);
   if (shares) return t('errShares', { owner: t(shares[1]), symbol: shares[2], held: shares[3] });
+  const gold = /^黃金不足：(\S+)，可賣 (\S+) 公克$/.exec(message);
+  if (gold) return t('errGoldShort', { owner: t(gold[1]), held: gold[2] });
   return message;
 }

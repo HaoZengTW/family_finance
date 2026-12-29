@@ -155,3 +155,5 @@ th { font-size: .84rem; color: var(--muted); }
 #watch-note { margin-top: 10px; }
 @media (max-width: 640px) { .watch-table { min-width: 0; } }
 @media (max-width: 640px) { .tabs { flex-wrap: wrap; } .tabs button { flex: 1 1 auto; } }
+/* 黃金交易欄位 */
+.gold-fields { margin-top: 0; }

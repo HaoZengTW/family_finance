@@ -125,6 +125,24 @@ async function mis(positions: Position[]): Promise<Map<string, Quote>> {
   }
   return quotes;
 }
+// 黃金：國際金價（美元／盎司）× 美元匯率 → 台幣／公克；快取 5 分鐘
+let goldCache: { until: number; result: Promise<{ price: number; tradedAt: string } | null> } | undefined;
+function goldNow() {
+  if (goldCache && goldCache.until > Date.now()) return goldCache.result;
+  const result = (async () => {
+    const [gold, fx] = await Promise.all([
+      fetch('https://api.gold-api.com/price/XAU', { signal: AbortSignal.timeout(6000) }).then(r => r.json()),
+      fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(6000) }).then(r => r.json()),
+    ]);
+    const usd = Number(gold?.price);
+    const rate = fx?.result === 'success' ? Number(fx?.rates?.TWD) : NaN;
+    if (gold?.symbol !== 'XAU' || !(usd > 0) || !(rate > 0)) return null;
+    const at = new Date(String(gold.updatedAt ?? ''));
+    return { price: Math.round(usd * rate / 31.1034768 * 100) / 100, tradedAt: (Number.isNaN(at.getTime()) ? new Date() : at).toISOString() };
+  })().catch(() => null);
+  goldCache = { until: Date.now() + 300_000, result };
+  return result;
+}
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (request.method !== 'POST') return json({ message: 'POST only' }, 405);
@@ -139,7 +157,8 @@ Deno.serve(async (request) => {
     const response = await fetch(url + '/rest/v1/rpc/ledger_summary',
       { method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(8000) });
     if (!response.ok) return json({ message: '無法讀取家庭帳簿' }, response.status >= 500 ? 502 : 403);
-    const valid = (p: { market: string; symbol: string }) => ['TWSE', 'TPEX'].includes(p.market) && /^[0-9][0-9A-Z]{3,7}$/.test(p.symbol);
+    const valid = (p: { market: string; symbol: string }) =>
+      (['TWSE', 'TPEX'].includes(p.market) && /^[0-9][0-9A-Z]{3,7}$/.test(p.symbol)) || (p.market === 'GOLD' && p.symbol === 'XAU');
     const unique = new Map<string, Position>();
     // { lookup: { market, symbol } }：新增觀察股票前查單一代號（確認存在並取得名稱）
     const lookup = (await request.json().catch(() => ({})))?.lookup;
@@ -161,7 +180,7 @@ Deno.serve(async (request) => {
         if (valid(item) && !unique.has(id)) unique.set(id, { market: item.market, symbol: item.symbol, shares: 0 });
       }
     }
-    const positions = [...unique.values()];
+    const positions = [...unique.values()].filter(p => p.market !== 'GOLD');
     const markets = [...new Set(positions.map(p => p.market as Market))];
     const taipei = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
     const clock = Object.fromEntries(taipei.formatToParts(new Date()).map(p => [p.type, p.value]));
@@ -189,6 +208,17 @@ Deno.serve(async (request) => {
       const sameDayMis = realtime.get(id)?.date === quote.date ? realtime.get(id) : undefined;
       const prev = quote.prev ?? sameDayMis?.prev ?? (close && (close.date ?? '') < (quote.date ?? '') ? close.price : undefined);
       quotes[id] = { ...quote, name: quote.name || close?.name || '', prev };
+    }
+    if (unique.has('GOLD:XAU')) {
+      const gold = await goldNow();
+      if (gold) {
+        // 前一日價：最近一筆早於今天的每日金價
+        const previous = await fetch(url + `/rest/v1/gold_daily?select=twd_per_gram&day=lt.${today}&order=day.desc&limit=1`,
+          { headers, signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : []).catch(() => []);
+        const prev = Number(previous?.[0]?.twd_per_gram);
+        quotes['GOLD:XAU'] = { price: gold.price, date: today, name: '黃金', source: 'GOLD', tradedAt: gold.tradedAt,
+          prev: prev > 0 ? prev : undefined };
+      }
     }
     if (lookup) return json({ quote: Object.values(quotes)[0] ?? null });
     return json({ quotes });

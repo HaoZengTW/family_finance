@@ -1,5 +1,5 @@
 // 股票通知：pg_cron 每 5 分鐘呼叫（x-cron-secret）檢查持股報酬率；收盤後以 { job: 'watch' } 呼叫檢查觀察清單趨勢；
-// 或由後台登入使用者送測試通知（{ test: true }）。
+// 每小時以 { job: 'gold' } 呼叫記錄金價；或由後台登入使用者送測試通知（{ test: true }）。
 
 // ── service role RPC 與 LINE Messaging API（每支 Function 單檔，方便部署）──
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -179,6 +179,33 @@ async function runJob() {
   return { checked: updates.length, sent };
 }
 
+// ── 金價：國際金價（美元／盎司）× 美元匯率 → 台幣／公克，由資料庫換算並記錄 ──
+async function goldNow() {
+  const [gold, fx] = await Promise.all([
+    fetch('https://api.gold-api.com/price/XAU', { signal: AbortSignal.timeout(8000) }).then(r => r.json()),
+    fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(8000) }).then(r => r.json()),
+  ]);
+  const usd = positive(gold?.price);
+  const rate = fx?.result === 'success' ? positive(fx?.rates?.TWD) : null;
+  if (gold?.symbol !== 'XAU' || !usd || !rate) throw new Error('gold');
+  return { usd, rate };
+}
+
+// daily：是否同時記錄今天的日價（已有就略過）
+async function recordGold(daily: boolean) {
+  const { usd, rate } = await goldNow();
+  return serviceRpc<number>('record_gold_price', { p_usd: usd, p_rate: rate, p_daily: daily });
+}
+
+// 以 service role 讀取資料表
+async function serviceGet<T>(path: string): Promise<T> {
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    signal: AbortSignal.timeout(10_000), headers: { apikey: SERVICE_KEY, Authorization: 'Bearer ' + SERVICE_KEY },
+  });
+  if (!response.ok) throw new Error('read ' + response.status);
+  return response.json() as Promise<T>;
+}
+
 // ── 觀察清單趨勢通知（每日收盤後） ──
 type WatchRule = { id: number; market: string; symbol: string; name: string; kind: 'streak' | 'window';
   direction: 'up' | 'down' | 'either'; days: number; pct: number; triggered: boolean; last_evaluated: string | null };
@@ -241,7 +268,7 @@ function evaluateWatch(rule: WatchRule, closes: Close[]) {
 }
 
 function watchMessage(rule: WatchRule, change: number, close: number) {
-  const head = `${rule.symbol}${rule.name ? ' ' + rule.name : ''}`;
+  const head = rule.market === 'GOLD' ? '黃金（台幣／公克）' : `${rule.symbol}${rule.name ? ' ' + rule.name : ''}`;
   const icon = change < 0 ? '📉' : '📈';
   const word = { up: '漲', down: '跌', either: '漲跌' }[rule.direction];
   const condition = rule.kind === 'streak'
@@ -252,18 +279,30 @@ function watchMessage(rule: WatchRule, change: number, close: number) {
 
 async function runWatchJob() {
   const today = taipeiDate();
+  // 先記錄今天的金價日價（不論有沒有黃金的通知條件，都要累積走勢資料）
+  const goldRecorded = await recordGold(true).then(() => true).catch(() => false);
   const contexts = await serviceRpc<WatchContext[]>('watch_job_context');
   const all = contexts.flatMap(ctx => ctx.rules ?? []).filter(rule => rule.last_evaluated !== today);
   const symbols = [...new Map(all.map(rule => [`${rule.market}:${rule.symbol}`, { market: rule.market, symbol: rule.symbol }])).values()];
-  if (!symbols.length) return { checked: 0, sent: 0 };
-  const todayQuotes = await mis(symbols, today);
-  // 今天沒有任何成交資料，視為非交易日
-  if (!todayQuotes.size) return { skipped: 'no trading today' };
+  if (!symbols.length) return { checked: 0, sent: 0, goldRecorded };
   const series = new Map<string, Close[]>();
-  for (const s of symbols) {
-    const id = `${s.market}:${s.symbol}`;
-    const closes = await dailyCloses(s.market, s.symbol, today, todayQuotes.get(id)?.price).catch(() => null);
-    if (closes?.at(-1)?.t === today) series.set(id, closes);
+  // 股票：今天沒有任何成交資料，視為非交易日，不檢查股票
+  const stocks = symbols.filter(s => s.market !== 'GOLD');
+  const todayQuotes = stocks.length ? await mis(stocks, today) : new Map<string, Quote>();
+  if (todayQuotes.size) {
+    for (const s of stocks) {
+      const id = `${s.market}:${s.symbol}`;
+      const closes = await dailyCloses(s.market, s.symbol, today, todayQuotes.get(id)?.price).catch(() => null);
+      if (closes?.at(-1)?.t === today) series.set(id, closes);
+    }
+  }
+  // 黃金：用每日金價紀錄（約 4 個月）
+  if (symbols.some(s => s.market === 'GOLD')) {
+    const since = taipeiDate(Date.now() - 120 * 86_400_000);
+    const rows = await serviceGet<{ day: string; twd_per_gram: number }[]>(
+      `gold_daily?select=day,twd_per_gram&day=gte.${since}&order=day.asc`).catch(() => []);
+    const closes = rows.map(row => ({ t: row.day, p: Number(row.twd_per_gram) }));
+    if (closes.at(-1)?.t === today) series.set('GOLD:XAU', closes);
   }
   const updates: Record<string, unknown>[] = [];
   let sent = 0;
@@ -295,7 +334,7 @@ async function runWatchJob() {
     }
   }
   if (updates.length) await serviceRpc('watch_job_update', { p_updates: updates });
-  return { checked: updates.length, sent };
+  return { checked: updates.length, sent, goldRecorded };
 }
 
 // 後台「傳送測試通知」：以使用者身分確認家庭成員資格與使用中的 Bot
@@ -324,6 +363,12 @@ Deno.serve(async (request) => {
       if (!await serviceRpc<boolean>('alert_cron_ok', { p_secret: cronSecret })) return json({ message: 'unauthorized' }, 401);
       const job = (await request.json().catch(() => ({})))?.job;
       if (job === 'watch') return json(afterClose() ? await runWatchJob() : { skipped: 'before close' });
+      if (job === 'gold') {
+        // 每小時一筆金價；平日 14:00 之後若今天還沒有日價就一併補上
+        const now = new Date(Date.now() + 8 * 3600_000);
+        const daily = now.getUTCDay() >= 1 && now.getUTCDay() <= 5 && now.getUTCHours() >= 14;
+        return json({ twdPerGram: await recordGold(daily) });
+      }
       if (!marketOpen()) return json({ skipped: 'market closed' });
       return json(await runJob());
     }

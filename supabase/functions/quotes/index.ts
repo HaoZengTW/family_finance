@@ -95,6 +95,29 @@ function live(position: Position, key: string): Promise<Quote | null> {
   liveCache.set(id, { until: now + 60_000, result });
   return result;
 }
+// 證交所 MIS 即時行情：盤中為最新成交，收盤後保留當日最後成交價，可補上官方日資料尚未更新的空檔
+async function mis(positions: Position[]): Promise<Map<string, Quote>> {
+  const quotes = new Map<string, Quote>();
+  for (let i = 0; i < positions.length; i += 40) {
+    const channels = positions.slice(i, i + 40).map(p => `${p.market === 'TWSE' ? 'tse' : 'otc'}_${p.symbol}.tw`).join('|');
+    try {
+      const response = await fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(channels)}&json=1&delay=0`,
+        { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      for (const row of data.msgArray ?? []) {
+        const date = dateOnly(row.d);
+        const time = String(row.trade?.t ?? row.t ?? '');
+        const price = [row.z, row.trade?.z].map(v => Number(v)).find(v => Number.isFinite(v) && v > 0);
+        if (!date || !price || !/^\d{2}:\d{2}:\d{2}$/.test(time)) continue;
+        quotes.set(`${row.ex === 'otc' ? 'TPEX' : 'TWSE'}:${row.c}`, {
+          price, date, name: String(row.n ?? ''), source: 'MIS', tradedAt: new Date(`${date}T${time}+08:00`).toISOString(),
+        });
+      }
+    } catch { /* MIS 無法使用時改用其他來源 */ }
+  }
+  return quotes;
+}
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (request.method !== 'POST') return json({ message: 'POST only' }, 405);
@@ -126,9 +149,10 @@ Deno.serve(async (request) => {
     const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
     const key = weekday >= 1 && weekday <= 5 && minute >= 540 && minute < 810
       ? Deno.env.get('FUGLE_API_KEY') : undefined;
-    const [official, intraday] = await Promise.all([
+    const [official, intraday, realtime] = await Promise.all([
       Promise.all(markets.map(async market => [market, await closes(market).catch(() => null)] as const)),
       Promise.all(key ? positions.slice(0, 20).map(async p => [p.market + ':' + p.symbol, await live(p, key)] as const) : []),
+      mis(positions),
     ]);
     const byMarket = new Map(official);
     const bySymbol = new Map(intraday);
@@ -136,8 +160,10 @@ Deno.serve(async (request) => {
     for (const [id, position] of unique) {
       const recent = bySymbol.get(id);
       const close = byMarket.get(position.market as Market)?.quotes[position.symbol];
-      const quote = recent?.date === today ? recent : close;
-      if (quote) quotes[id] = quote;
+      // 盤中優先富果，其次 MIS；官方收盤日期不比即時資料舊時（已更新到當日）改用官方收盤
+      const current = recent?.date === today ? recent : realtime.get(id);
+      const quote = close && (!current || (close.date ?? '') >= (current.date ?? '')) ? close : current;
+      if (quote) quotes[id] = { ...quote, name: quote.name || close?.name || '' };
     }
     return json({ quotes });
   } catch {

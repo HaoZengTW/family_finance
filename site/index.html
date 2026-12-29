@@ -41,6 +41,7 @@
       <nav class="tabs" data-i18n-aria="nav" aria-label="主要頁面">
         <button type="button" id="ledger-tab" aria-controls="ledger" aria-pressed="true" data-i18n="tabLedger">交易紀錄</button>
         <button type="button" id="dashboard-tab" aria-controls="dashboard" aria-pressed="false" data-i18n="tabDashboard">持有總覽</button>
+        <button type="button" id="alerts-tab" aria-controls="alerts" aria-pressed="false" data-i18n="tabAlerts">通知設定</button>
       </nav>
       <section id="ledger">
         <div class="intro"><p class="eyebrow" data-i18n="ledgerEyebrow">01 / 交易紀錄</p><h1 data-i18n="ledgerTitle">登錄交易</h1><p class="muted" data-i18n="ledgerIntro">選好日期與歸屬後，可一次記錄多筆明細。</p></div>
@@ -80,6 +81,43 @@
               <tbody id="holdings-body"></tbody>
             </table>
           </div>
+        </section>
+      </section>
+      <section id="alerts" hidden>
+        <div class="intro"><p class="eyebrow" data-i18n="alertsEyebrow">03 / 通知設定</p><h1 data-i18n="alertsTitle">LINE 股票通知</h1><p class="muted" data-i18n="alertsIntro">台股交易時間（平日 09:00–13:30）每 5 分鐘檢查一次報酬率。進入提醒區間時通知一次，離開區間前不重複；達到目標時再發一次達標通知。</p></div>
+        <p id="alerts-status" role="status" class="feedback"></p>
+        <section class="card alerts-card">
+          <h2 data-i18n="botsTitle">LINE Bot</h2>
+          <p class="muted" data-i18n="botsHint">到 LINE Developers 的 Messaging API channel 取得 Channel access token（long-lived）與 Channel secret。儲存後無法再讀回，只會顯示末 4 碼。</p>
+          <div id="bot-list" class="alert-list"></div>
+          <form id="bot-form" class="grid alert-form">
+            <label><span data-i18n="botName">Bot 名稱</span><input name="name" maxlength="50" required></label>
+            <label><span>Channel access token</span><input name="token" type="password" autocomplete="off" minlength="20" maxlength="1000" required></label>
+            <label><span>Channel secret</span><input name="secret" type="password" autocomplete="off" pattern="[0-9a-fA-F]{32}" required></label>
+            <button class="primary" data-i18n="addBot">新增 Bot</button>
+          </form>
+        </section>
+        <section class="card alerts-card">
+          <div class="section-head"><h2 data-i18n="recipientsTitle">通知對象</h2><button type="button" id="test-alert" class="quiet" data-i18n="testAlert">傳送測試通知</button></div>
+          <p class="muted" data-i18n="recipientsHint">在 LINE 把使用中的 Bot 加為好友後傳任意訊息，Bot 會回覆你的 LINE ID；把 Bot 加入群組則會回覆群組 ID。</p>
+          <div id="recipient-list" class="alert-list"></div>
+          <form id="recipient-form" class="grid alert-form">
+            <label><span data-i18n="recipientLabel">名稱</span><input name="label" maxlength="50" required data-i18n-placeholder="recipientLabelHint" placeholder="如：曾顥、全家群組"></label>
+            <label><span>LINE ID</span><input name="lineId" pattern="[UCR][0-9a-f]{32}" autocomplete="off" required placeholder="U…"></label>
+            <button class="primary" data-i18n="addRecipient">新增通知對象</button>
+          </form>
+        </section>
+        <section class="card alerts-card">
+          <h2 data-i18n="rulesTitle">通知條件</h2>
+          <p class="muted" data-i18n="rulesHint">報酬率 ＝（現價 × 股數 − 總成本）÷ 總成本。提醒線低於目標代表等上漲（停利），例如提醒 +8%、目標 +10%；提醒線高於目標代表等下跌（停損），例如提醒 −5%、目標 −10%。</p>
+          <div id="rule-list" class="alert-list"></div>
+          <form id="rule-form" class="grid alert-form">
+            <label class="wide"><span data-i18n="ruleHolding">持股</span><select name="holding" required></select></label>
+            <label><span data-i18n="ruleRemind">提醒報酬率（%）</span><input name="remind" type="number" min="-99.99" max="10000" step=".01" inputmode="decimal" required></label>
+            <label><span data-i18n="ruleTarget">目標報酬率（%）</span><input name="target" type="number" min="-99.99" max="10000" step=".01" inputmode="decimal" required></label>
+            <label class="check"><input name="enabled" type="checkbox" checked><span data-i18n="ruleEnabled">啟用</span></label>
+            <button class="primary" data-i18n="saveRule">儲存條件</button>
+          </form>
         </section>
       </section>
     </div>

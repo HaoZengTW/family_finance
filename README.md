@@ -34,7 +34,7 @@ npx supabase functions deploy history --no-verify-jwt --use-api
 curl -i -X POST 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/quotes'
 ```
 
-預設使用證交所與櫃買中心的收盤資料，免行情金鑰。如果富果確認你的方案可以在夫妻私人帳簿使用，進入 **Edge Functions → Secrets** 新增 `FUGLE_API_KEY`。有金鑰時，台灣時間平日 09:00–13:30 會在更新 Dashboard 時優先查當日的最近成交。只查持有標的，每次最多試查 20 檔，其餘用收盤資料。遇到假日、限流或資料不足也會改用收盤資料。Function 只在伺服器端讀取富果金鑰。
+預設使用證交所與櫃買中心的收盤資料，免行情金鑰。官方收盤資料在收盤後要一段時間才更新，期間會改用證交所 MIS 即時行情的當日最新成交價（MIS 不是正式公開 API，查不到時仍用官方收盤）。如果富果確認你的方案可以在夫妻私人帳簿使用，進入 **Edge Functions → Secrets** 新增 `FUGLE_API_KEY`。有金鑰時，台灣時間平日 09:00–13:30 會在更新 Dashboard 時優先查當日的最近成交。只查持有標的，每次最多試查 20 檔，其餘用收盤資料。遇到假日、限流或資料不足也會改用收盤資料。Function 只在伺服器端讀取富果金鑰。
 
 [Edge Function 部署](https://supabase.com/docs/guides/functions/deploy) · [Secrets](https://supabase.com/docs/guides/functions/secrets) · [富果方案](https://developer.fugle.tw/docs/pricing/) · [富果使用規範](https://developer.fugle.tw/docs/data/intro/)
 
@@ -71,6 +71,25 @@ curl -i -X POST 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/quotes'
 2. 開啟持有總覽，選「老婆」。應有現金 **44,980 元**、持股 **100 股**、每股成本 **50.2 元**。市值依行情變動。交易歷史應顯示「我登錄」。
 3. 以太太的帳號登入，確認看得到同一筆交易。用無痕視窗打開網站，確認頁面要求登入。
 4. 在測試資料上嘗試賣出 101 股，應提示持股不足。驗收結束後，可在交易歷史將測試批次作廢。
+
+## 5｜LINE 股票通知（選用）
+
+台股交易時間（平日 09:00–13:30）每 5 分鐘依「通知設定」的條件檢查各持股報酬率：進入提醒區間通知一次，離開區間前不重複；達到目標再發一次達標通知。盤中價格優先用富果（有 `FUGLE_API_KEY` 時），否則用證交所 MIS 即時行情。
+
+1. 到 **SQL Editor** 執行 `supabase/alerts.sql` 一次。Bot 金鑰以 Supabase Vault 加密，前端無法讀回。
+2. 部署兩支 Function：
+
+   ```sh
+   npx supabase functions deploy alerts --no-verify-jwt --use-api
+   npx supabase functions deploy line-webhook --no-verify-jwt --use-api
+   ```
+
+3. 把 `supabase/setup-alerts-cron.sql` 裡的 `YOUR_PROJECT_REF` 換成專案代號，再到 SQL Editor 執行一次，建立 pg_cron 排程。
+4. 在 [LINE Developers](https://developers.line.biz/console/) 建立 **Messaging API** channel，發行 **Channel access token（long-lived）**，並複製 **Channel secret**。在網站「通知設定」新增 Bot。
+5. 把網站上顯示的 **Webhook URL** 貼到 channel 的 **Messaging API → Webhook settings**，開啟 **Use webhook** 並按 **Verify**。建議在 LINE Official Account Manager 關閉自動回應訊息。
+6. 用 LINE 加 Bot 為好友並傳任意訊息，Bot 會回覆你的 LINE ID（群組則回覆群組 ID）。貼到「通知對象」，再按「傳送測試通知」確認。
+
+推播訊息會計入 LINE 官方帳號方案的每月免費額度，請依方案頁確認數量。證交所 MIS 不是正式公開 API，格式可能變動。
 
 ## 第一版帳務規則
 

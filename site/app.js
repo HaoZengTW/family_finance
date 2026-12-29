@@ -34,6 +34,8 @@ let expanded; // 展開走勢圖的持股（歸屬:市場:代號）
 let chartRange = 'day';
 const chartCache = new Map();
 let healthState = 'checking';
+let alertData;
+let alertsVersion = 0;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -62,6 +64,8 @@ function showLogin(message = '') {
   prices = {};
   historyRows = undefined;
   expanded = undefined;
+  alertData = undefined;
+  alertsVersion++;
   historyVersion++;
   dashboardVersion++;
   $('workspace').hidden = true;
@@ -72,6 +76,7 @@ function showLogin(message = '') {
   $('holdings-body').replaceChildren();
   $('metrics').replaceChildren();
   $('holdings-note').textContent = '';
+  for (const id of ['bot-list', 'recipient-list', 'rule-list']) $(id).replaceChildren();
   $('items').replaceChildren();
   $('login-form').reset();
   feedback('login-status', message, Boolean(message));
@@ -152,15 +157,17 @@ $('logout').addEventListener('click', signOut);
 $('switch-account').addEventListener('click', signOut);
 
 function openTab(tab) {
-  for (const name of ['ledger', 'dashboard']) {
+  for (const name of ['ledger', 'dashboard', 'alerts']) {
     $(name).hidden = tab !== name;
     $(name + '-tab').setAttribute('aria-pressed', String(tab === name));
   }
   if (tab === 'ledger') loadHistory();
-  else loadDashboard();
+  else if (tab === 'dashboard') loadDashboard();
+  else loadAlerts();
 }
 $('ledger-tab').addEventListener('click', () => openTab('ledger'));
 $('dashboard-tab').addEventListener('click', () => openTab('dashboard'));
+$('alerts-tab').addEventListener('click', () => openTab('alerts'));
 
 function setFields(wrapper, show) {
   wrapper.hidden = !show;
@@ -371,7 +378,7 @@ function renderDashboard() {
       marketValue += value;
       unrealized += profit;
     }
-    const source = q?.tradedAt ? t('intraday', { time: quoteTime.format(new Date(q.tradedAt)) })
+    const source = q?.tradedAt ? t(q.source === 'MIS' ? 'misLive' : 'intraday', { time: quoteTime.format(new Date(q.tradedAt)) })
       : q ? t(q.source === 'TWSE' ? 'closeTWSE' : 'closeTPEX', { date: q.date ?? t('noDate') }) : t('noQuote');
     const values = [
       `${p.symbol} ${q?.name ?? ''} · ${p.market}`.trim(), t(p.owner), number.format(p.shares),
@@ -602,6 +609,179 @@ async function loadDashboard() {
   }
 }
 $('refresh').addEventListener('click', loadDashboard);
+
+// ── 通知設定（LINE） ──
+async function loadAlerts() {
+  const version = ++alertsVersion;
+  feedback('alerts-status', t('loading'));
+  try {
+    const [settings, summary] = await Promise.all([api.alertSettings(), snapshot ? snapshot : api.summary()]);
+    if (version !== alertsVersion) return;
+    snapshot ??= summary;
+    alertData = settings;
+    renderAlerts();
+    feedback('alerts-status');
+  } catch (error) {
+    if (version === alertsVersion) errorFeedback('alerts-status', error);
+  }
+}
+
+// 執行一個設定動作，成功後重新載入
+async function alertAction(button, run, success) {
+  if (button) button.disabled = true;
+  feedback('alerts-status', t('saving'));
+  try {
+    await run();
+    if (!member) return;
+    await loadAlerts();
+    feedback('alerts-status', success);
+    return true;
+  } catch (error) {
+    errorFeedback('alerts-status', error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function actionButton(label, onClick, className = 'quiet small') {
+  const button = element('button', label, className);
+  button.type = 'button';
+  button.addEventListener('click', () => onClick(button));
+  return button;
+}
+
+const signedPercent = value => (value > 0 ? '+' : '') + number.format(value) + '%';
+const holdingKey = item => `${item.owner}:${item.market}:${item.symbol}`;
+function holdingName(item) {
+  const name = prices[item.market + ':' + item.symbol]?.name;
+  return `${item.symbol}${name ? ' ' + name : ''} · ${item.market} · ${t(item.owner)}`;
+}
+
+function renderAlerts() {
+  if (!alertData) return;
+  const { bots, recipients, rules } = alertData;
+  const active = bots.find(bot => bot.active);
+
+  $('bot-list').replaceChildren(...(bots.length ? bots.map(bot => {
+    const row = element('article', undefined, 'alert-row');
+    const info = element('div', undefined, 'alert-info');
+    info.append(element('strong', bot.name), element('span', ` · token ••••${bot.token_hint}`, 'muted'));
+    if (bot.active) info.append(' ', element('span', t('botActive'), 'badge on'));
+    const hook = element('label', undefined, 'webhook');
+    const input = element('input');
+    input.readOnly = true;
+    input.value = api.webhookUrl(bot.id);
+    input.addEventListener('focus', () => input.select());
+    hook.append(element('span', t('webhookUrl')), input);
+    const actions = element('div', undefined, 'alert-actions');
+    if (!bot.active) actions.append(actionButton(t('botUse'), button => alertAction(button, () => api.activateBot(bot.id), t('botSwitched'))));
+    actions.append(actionButton(t('delete'), button => {
+      if (confirm(t('confirmDeleteBot', { name: bot.name }))) alertAction(button, () => api.deleteBot(bot.id), t('deleted'));
+    }));
+    row.append(info, hook, actions);
+    return row;
+  }) : [element('p', t('noBots'), 'muted')]));
+
+  const mine = active ? recipients.filter(r => r.bot_id === active.id) : [];
+  $('recipient-list').replaceChildren(...(!active ? [element('p', t('needBot'), 'muted')]
+    : mine.length ? mine.map(r => {
+      const row = element('article', undefined, 'alert-row');
+      const info = element('div', undefined, 'alert-info');
+      info.append(element('strong', r.label), element('span', ' · ' + r.line_id, 'muted mono'));
+      const actions = element('div', undefined, 'alert-actions');
+      actions.append(actionButton(t('delete'), button => {
+        if (confirm(t('confirmDeleteRecipient', { name: r.label }))) alertAction(button, () => api.deleteRecipient(r.id), t('deleted'));
+      }));
+      row.append(info, actions);
+      return row;
+    }) : [element('p', t('noRecipients'), 'muted')]));
+  for (const control of $('recipient-form').elements) control.disabled = !active;
+  $('test-alert').disabled = !mine.length;
+
+  const stateText = rule => !rule.enabled ? t('ruleOff') : t('state_' + rule.state);
+  $('rule-list').replaceChildren(...(rules.length ? rules.map(rule => {
+    const row = element('article', undefined, 'alert-row');
+    const info = element('div', undefined, 'alert-info');
+    info.append(element('strong', holdingName(rule)), ' ',
+      element('span', stateText(rule), 'badge ' + (rule.enabled ? rule.state : 'off')));
+    info.append(element('p', t('ruleLine', { remind: signedPercent(Number(rule.remind_pct)), target: signedPercent(Number(rule.target_pct)) }), 'muted'));
+    if (rule.last_checked_at) {
+      info.append(element('p', t('ruleLast', { ret: signedPercent(Number(rule.last_return)), price: number.format(rule.last_price), time: quoteTime.format(new Date(rule.last_checked_at)) }), 'muted'));
+    }
+    const actions = element('div', undefined, 'alert-actions');
+    actions.append(actionButton(t('edit'), () => editRule(rule)), actionButton(t('delete'), button => {
+      if (confirm(t('confirmDeleteRule', { name: holdingName(rule) }))) alertAction(button, () => api.deleteRule(rule.id), t('deleted'));
+    }));
+    row.append(info, actions);
+    return row;
+  }) : [element('p', t('noRules'), 'muted')]));
+
+  // 持股選單：目前持有的股票，加上已有規則但已出清的
+  const select = $('rule-form').elements.holding;
+  const previous = select.value;
+  const held = Object.values(snapshot?.positions ?? {}).filter(p => p.shares > 0);
+  const options = new Map([...held, ...rules].map(item => [holdingKey(item), item]));
+  select.replaceChildren(...[...options.values()].map(item => {
+    const option = element('option', holdingName(item));
+    option.value = holdingKey(item);
+    return option;
+  }));
+  if (options.has(previous)) select.value = previous;
+  $('rule-form').querySelector('button').disabled = !options.size;
+}
+
+function editRule(rule) {
+  const form = $('rule-form');
+  form.elements.holding.value = holdingKey(rule);
+  form.elements.remind.value = rule.remind_pct;
+  form.elements.target.value = rule.target_pct;
+  form.elements.enabled.checked = rule.enabled;
+  form.elements.remind.focus();
+}
+
+$('bot-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const f = form.elements;
+  const ok = await alertAction(form.querySelector('button'), () => api.saveBot(f.name.value.trim(), f.token.value.trim(), f.secret.value.trim()), t('botSaved'));
+  // 金鑰欄位送出後一律清空，不留在頁面上
+  f.token.value = '';
+  f.secret.value = '';
+  if (ok) form.reset();
+});
+
+$('recipient-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const active = alertData?.bots.find(bot => bot.active);
+  if (!active) return;
+  const ok = await alertAction(form.querySelector('button'),
+    () => api.saveRecipient(active.id, form.elements.label.value.trim(), form.elements.lineId.value.trim()), t('recipientSaved'));
+  if (ok) form.reset();
+});
+
+$('rule-form').addEventListener('input', event => {
+  const f = event.currentTarget.elements;
+  f.target.setCustomValidity(f.remind.value !== '' && Number(f.remind.value) === Number(f.target.value) ? t('ruleSame') : '');
+});
+
+$('rule-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const f = form.elements;
+  const [owner, market, symbol] = f.holding.value.split(':');
+  const ok = await alertAction(form.querySelector('button'), () => api.saveRule({
+    p_owner: owner, p_market: market, p_symbol: symbol,
+    p_remind: Number(f.remind.value), p_target: Number(f.target.value), p_enabled: f.enabled.checked,
+  }), t('ruleSaved'));
+  if (ok) {
+    f.remind.value = '';
+    f.target.value = '';
+    f.enabled.checked = true;
+  }
+});
+
+$('test-alert').addEventListener('click', event => alertAction(event.currentTarget, api.testAlert, t('testSent')));
 $('filter').addEventListener('change', renderDashboard);
 
 // 語言切換：重新套用靜態文字並重繪動態內容
@@ -621,6 +801,7 @@ $('lang').addEventListener('change', () => {
   renderHealth();
   renderHistory();
   renderDashboard();
+  renderAlerts();
 });
 
 checkHealth();

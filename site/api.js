@@ -102,3 +102,16 @@ const host = (() => { try { return new URL(url).hostname; } catch { return ''; }
 export const dashboardUrl = host.endsWith('.supabase.co')
   ? 'https://supabase.com/dashboard/project/' + host.split('.')[0]
   : 'https://supabase.com/dashboard';
+
+// 股票通知設定（LINE）
+const rpc = (name, body = {}) => authorized('/rest/v1/rpc/' + name, { body });
+export const alertSettings = () => rpc('alert_settings');
+export const saveBot = (name, token, secret) => rpc('save_line_bot', { p_name: name, p_token: token, p_secret: secret });
+export const deleteBot = id => rpc('delete_line_bot', { p_id: id });
+export const activateBot = id => rpc('set_active_bot', { p_id: id });
+export const saveRecipient = (bot, label, lineId) => rpc('save_recipient', { p_bot: bot, p_label: label, p_line_id: lineId });
+export const deleteRecipient = id => rpc('delete_recipient', { p_id: id });
+export const saveRule = rule => rpc('save_alert_rule', rule);
+export const deleteRule = id => rpc('delete_alert_rule', { p_id: id });
+export const testAlert = () => authorized('/functions/v1/alerts', { body: { test: true } });
+export const webhookUrl = bot => url + '/functions/v1/line-webhook?bot=' + bot;

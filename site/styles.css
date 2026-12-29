@@ -127,3 +127,24 @@ th { font-size: .84rem; color: var(--muted); }
   .chart-row td { padding: 8px 0; background: transparent; }
   .stock-toggle { display: block; }
 }
+/* 通知設定 */
+.alerts-card { margin-top: 18px; }
+.alerts-card > .muted { margin-top: 6px; font-size: .9rem; }
+.alert-list { margin: 12px 0; }
+.alert-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.alert-info { min-width: 0; flex: 1 1 260px; }
+.alert-info p { font-size: .88rem; margin-top: 2px; }
+.alert-actions { display: flex; gap: 6px; }
+.alert-actions .small { min-height: 34px; padding: 4px 10px; font-size: .84rem; }
+.webhook { flex: 1 1 100%; font-weight: 600; }
+.webhook input { font-size: .82rem; min-height: 36px; color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; }
+.alert-form { align-items: end; margin-top: 8px; }
+.check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check input { width: 20px; min-height: 20px; height: 20px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .78rem; font-weight: 700; background: var(--soft); color: var(--green); vertical-align: 1px; }
+.badge.idle, .badge.off { background: #eef0ec; color: var(--muted); }
+.badge.zone { background: #f6e8c8; color: #7a5208; }
+.badge.target { background: #f3d6d8; color: var(--red); }
+@media (max-width: 640px) { .tabs button { padding-inline: 6px; } }
+.alert-form .wide { grid-column: 1 / -1; }

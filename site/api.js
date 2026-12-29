@@ -82,3 +82,23 @@ export const history = offset => authorized('/rest/v1/ledger_batches?select=id,o
 export const save = payload => authorized('/rest/v1/rpc/save_batch', { body: payload });
 export const voidBatch = id => authorized('/rest/v1/rpc/void_batch', { body: { p_id: id } });
 export const quotes = () => authorized('/functions/v1/quotes', { body: {} });
+export const priceHistory = (market, symbol, range) => authorized('/functions/v1/history', { body: { market, symbol, range } });
+
+// 連線檢查：不需登入，只看 Auth 服務是否回應及回應時間
+export async function health() {
+  const start = performance.now();
+  try {
+    const response = await fetch(url + '/auth/v1/health', {
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY }, cache: 'no-store', signal: AbortSignal.timeout(8000),
+    });
+    return { ok: response.ok, ms: performance.now() - start };
+  } catch {
+    return { ok: false, ms: performance.now() - start };
+  }
+}
+
+// Supabase Dashboard 專案頁（排查用）
+const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+export const dashboardUrl = host.endsWith('.supabase.co')
+  ? 'https://supabase.com/dashboard/project/' + host.split('.')[0]
+  : 'https://supabase.com/dashboard';

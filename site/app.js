@@ -8,11 +8,15 @@ const locales = { 'zh-TW': 'zh-TW', en: 'en-US', vi: 'vi-VN' };
 let money;
 let number;
 let quoteTime;
+let percent;
+let clock;
 function makeFormatters() {
   const locale = locales[i18n.lang];
   money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'TWD', maximumFractionDigits: 2 });
   number = new Intl.NumberFormat(locale, { maximumFractionDigits: 4 });
   quoteTime = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Taipei', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' });
+  percent = new Intl.NumberFormat(locale, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+  clock = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 makeFormatters();
 const taipeiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -26,6 +30,10 @@ let dashboardVersion = 0;
 let snapshot;
 let prices = {};
 let historyRows;
+let expanded; // 展開走勢圖的持股（歸屬:市場:代號）
+let chartRange = 'day';
+const chartCache = new Map();
+let healthState = 'checking';
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -53,6 +61,7 @@ function showLogin(message = '') {
   snapshot = undefined;
   prices = {};
   historyRows = undefined;
+  expanded = undefined;
   historyVersion++;
   dashboardVersion++;
   $('workspace').hidden = true;
@@ -66,7 +75,29 @@ function showLogin(message = '') {
   $('items').replaceChildren();
   $('login-form').reset();
   feedback('login-status', message, Boolean(message));
+  checkHealth();
 }
+
+// 登入頁的 Supabase 連線燈號：綠＝正常、黃＝回應慢、紅＝無法連線
+function renderHealth() {
+  $('health-light').dataset.state = healthState;
+  $('health-text').textContent = t({ checking: 'healthChecking', ok: 'healthOk', slow: 'healthSlow', down: 'healthDown' }[healthState]);
+  $('health-links').hidden = !['slow', 'down'].includes(healthState);
+  $('health-retry').disabled = healthState === 'checking';
+}
+
+async function checkHealth() {
+  if (healthState === 'checking' && $('health-retry').dataset.busy) return;
+  healthState = 'checking';
+  $('health-retry').dataset.busy = '1';
+  renderHealth();
+  const result = api.configured ? await api.health() : { ok: false, ms: 0 };
+  delete $('health-retry').dataset.busy;
+  healthState = !result.ok ? 'down' : result.ms > 2000 ? 'slow' : 'ok';
+  renderHealth();
+}
+$('health-dashboard').href = api.dashboardUrl;
+$('health-retry').addEventListener('click', checkHealth);
 
 async function enter() {
   member = await api.member();
@@ -83,7 +114,7 @@ async function enter() {
   offset = 0;
   resetItems();
   feedback('save-status');
-  openTab('ledger');
+  openTab('dashboard');
 }
 
 $('login-form').addEventListener('submit', async event => {
@@ -345,16 +376,27 @@ function renderDashboard() {
     const values = [
       `${p.symbol} ${q?.name ?? ''} · ${p.market}`.trim(), t(p.owner), number.format(p.shares),
       number.format(p.cost / p.shares), money.format(p.cost), q ? number.format(q.price) : '—',
-      value === null ? '—' : money.format(value), profit === null ? '—' : money.format(profit), source,
+      value === null ? '—' : money.format(value), profitText(profit, p.cost), source,
     ];
-    const row = element('tr');
+    const key = `${p.owner}:${p.market}:${p.symbol}`;
+    const row = element('tr', undefined, 'holding-row');
+    row.dataset.key = key;
     values.forEach((value, index) => {
-      const cell = element('td', value, index === 7 ? profitClass(profit) : undefined);
+      const cell = element('td', index === 0 ? undefined : value, index === 7 ? profitClass(profit) : undefined);
       // 手機版卡片排版用：以 data-label 顯示欄位名稱
       cell.dataset.label = headers[index];
+      if (index === 0) {
+        // 股票名稱做成按鈕，可用鍵盤展開／收合走勢圖
+        const toggle = element('button', value, 'stock-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(expanded === key));
+        cell.append(toggle);
+      }
       row.append(cell);
     });
+    row.addEventListener('click', () => toggleChart(key));
     $('holdings-body').append(row);
+    if (expanded === key) $('holdings-body').append(chartRow(p));
   }
   const missing = holdings.length - valued;
   const estimate = value => missing ? (valued ? t('partial', { v: money.format(value) }) : '—') : money.format(value);
@@ -370,6 +412,170 @@ function renderDashboard() {
   }));
   const note = holdings.length === 0 ? t('noHoldings') : missing ? t('missingQuotes', { n: missing }) : '';
   $('holdings-note').textContent = [note, cash < 0 ? t('negativeCash') : ''].filter(Boolean).join(' ');
+}
+
+// 未實現損益加上收益百分比（損益 ÷ 總成本）
+function profitText(profit, cost) {
+  if (profit === null) return '—';
+  return Number(cost) > 0 ? `${money.format(profit)} (${percent.format(profit / cost)})` : money.format(profit);
+}
+
+function toggleChart(key) {
+  expanded = expanded === key ? undefined : key;
+  renderDashboard();
+  $('holdings-body').querySelector(`[data-key="${CSS.escape(key)}"] .stock-toggle`)?.focus();
+}
+
+function chartRow(p) {
+  const row = element('tr', undefined, 'chart-row');
+  const cell = element('td');
+  cell.colSpan = 9;
+  const tabs = element('div', undefined, 'range-tabs');
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', t('chartRanges'));
+  const body = element('div', undefined, 'chart');
+  for (const range of ['day', 'week', 'month']) {
+    const button = element('button', t('range_' + range), 'quiet small');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(range === chartRange));
+    button.addEventListener('click', () => {
+      chartRange = range;
+      for (const other of tabs.children) other.setAttribute('aria-pressed', String(other === button));
+      loadChart(p, body);
+    });
+    tabs.append(button);
+  }
+  cell.append(tabs, body);
+  row.append(cell);
+  // 等列加入頁面後再畫，才量得到寬度
+  requestAnimationFrame(() => loadChart(p, body));
+  return row;
+}
+
+// 前端快取：當日 1 分鐘、當週／當月 5 分鐘
+function fetchHistory(market, symbol, range) {
+  const id = `${market}:${symbol}:${range}`;
+  const hit = chartCache.get(id);
+  if (hit && hit.until > Date.now()) return hit.result;
+  const result = api.priceHistory(market, symbol, range).catch(error => { chartCache.delete(id); throw error; });
+  chartCache.set(id, { until: Date.now() + (range === 'day' ? 60_000 : 300_000), result });
+  return result;
+}
+
+async function loadChart(p, body) {
+  const range = chartRange;
+  body.replaceChildren(element('p', t('loading'), 'muted'));
+  try {
+    const data = await fetchHistory(p.market, p.symbol, range);
+    if (!body.isConnected || range !== chartRange) return;
+    drawChart(body, data, p.cost / p.shares);
+  } catch (error) {
+    if (!body.isConnected || range !== chartRange) return;
+    const status = element('p', undefined, 'feedback');
+    status.id = 'chart-status';
+    status.setAttribute('role', 'status');
+    body.replaceChildren(status);
+    errorFeedback('chart-status', error);
+  }
+}
+
+const svgNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function drawChart(body, data, cost) {
+  const points = data.points ?? [];
+  if (points.length < 2) {
+    body.replaceChildren(element('p', t(data.range === 'day' ? 'chartNoIntraday' : 'chartEmpty'), 'muted'));
+    return;
+  }
+  const label = data.range === 'day' ? point => clock.format(new Date(point.t)) : point => point.t.slice(5).replace('-', '/');
+  const first = points[0].p;
+  const last = points.at(-1).p;
+  const change = (last - first) / first;
+  const tone = profitClass(last - first) ?? 'flat';
+  const source = t({ TWSE: 'srcTWSE', TPEX: 'srcTPEX', Fugle: 'srcFugle' }[data.source] ?? 'srcTWSE');
+  const head = element('p', undefined, 'chart-head');
+  head.append(
+    element('strong', t('chartLast', { v: number.format(last) })), ' · ',
+    element('span', t('chartChange', { v: percent.format(change) }), profitClass(last - first)),
+    element('span', ' · ' + source, 'muted'),
+  );
+
+  // 尺寸依容器寬度計算，文字不會因縮放變形
+  const width = Math.max(280, body.clientWidth || 600);
+  const height = 220;
+  const pad = { left: 60, right: 14, top: 14, bottom: 28 };
+  const prices = points.map(point => point.p);
+  const showCost = Number.isFinite(cost) && cost > 0;
+  let min = Math.min(...prices, ...(showCost ? [cost] : []));
+  let max = Math.max(...prices, ...(showCost ? [cost] : []));
+  const span = max - min || max * 0.02 || 1;
+  min -= span * 0.08;
+  max += span * 0.08;
+  const x = index => pad.left + index * (width - pad.left - pad.right) / (points.length - 1);
+  const y = price => pad.top + (max - price) * (height - pad.top - pad.bottom) / (max - min);
+
+  const chart = svg('svg', {
+    width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', class: 'chart-svg ' + tone,
+    'aria-label': t('chartAria', { from: label(points[0]), to: label(points.at(-1)), first: number.format(first), last: number.format(last), change: percent.format(change) }),
+  });
+  // 淡色格線與 Y 軸刻度
+  for (const value of [min + (max - min) * 0.1, (min + max) / 2, max - (max - min) * 0.1]) {
+    chart.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y(value), y2: y(value), class: 'grid' }));
+    chart.append(svg('text', { x: pad.left - 8, y: y(value) + 4, 'text-anchor': 'end', class: 'axis' }, number.format(Math.round(value * 100) / 100)));
+  }
+  // X 軸：頭、中、尾三個標籤
+  const ticks = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+  for (const [n, index] of ticks.entries()) {
+    const anchor = n === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle';
+    chart.append(svg('text', { x: x(index), y: height - 8, 'text-anchor': anchor, class: 'axis' }, label(points[index])));
+  }
+  if (showCost) {
+    chart.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y(cost), y2: y(cost), class: 'cost-line' }));
+    chart.append(svg('text', { x: width - pad.right, y: y(cost) - 5, 'text-anchor': 'end', class: 'axis' }, t('chartCost', { v: number.format(cost) })));
+  }
+  chart.append(svg('path', { d: points.map((point, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(point.p).toFixed(1)}`).join(''), class: 'price-line' }));
+
+  // 滑鼠／觸控十字線與提示框
+  const cross = svg('line', { y1: pad.top, y2: height - pad.bottom, class: 'crosshair', visibility: 'hidden' });
+  const dot = svg('circle', { r: 4.5, class: 'hover-dot', visibility: 'hidden' });
+  const hit = svg('rect', { x: pad.left, y: 0, width: width - pad.left - pad.right, height, fill: 'transparent' });
+  chart.append(cross, dot, hit);
+  const tip = element('div', undefined, 'chart-tip');
+  tip.hidden = true;
+  const show = event => {
+    const box = chart.getBoundingClientRect();
+    const px = (event.clientX - box.left) * width / box.width;
+    const index = Math.max(0, Math.min(points.length - 1, Math.round((px - pad.left) * (points.length - 1) / (width - pad.left - pad.right))));
+    const point = points[index];
+    for (const [name, value] of [['x1', x(index)], ['x2', x(index)]]) cross.setAttribute(name, value);
+    dot.setAttribute('cx', x(index));
+    dot.setAttribute('cy', y(point.p));
+    cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('visibility', 'visible');
+    tip.textContent = `${label(point)} · ${number.format(point.p)}`;
+    tip.hidden = false;
+    const left = x(index) * box.width / width;
+    tip.style.left = Math.max(0, Math.min(box.width - tip.offsetWidth, left - tip.offsetWidth / 2)) + 'px';
+  };
+  const hide = () => {
+    cross.setAttribute('visibility', 'hidden');
+    dot.setAttribute('visibility', 'hidden');
+    tip.hidden = true;
+  };
+  hit.addEventListener('pointermove', show);
+  hit.addEventListener('pointerdown', show);
+  hit.addEventListener('pointerleave', hide);
+  const frame = element('div', undefined, 'chart-frame');
+  frame.append(chart, tip);
+  // 點圖表本身不觸發收合
+  frame.addEventListener('click', event => event.stopPropagation());
+  body.replaceChildren(head, frame);
 }
 
 async function loadDashboard() {
@@ -412,10 +618,12 @@ $('lang').addEventListener('change', () => {
   if (member) $('identity').textContent = t('identity', { name: t(member.owner) });
   for (const row of $('items').children) updateFields(row);
   updateItemCount();
+  renderHealth();
   renderHistory();
   renderDashboard();
 });
 
+checkHealth();
 if (!api.configured) {
   $('login-button').disabled = true;
   feedback('login-status', t('notConfigured'));

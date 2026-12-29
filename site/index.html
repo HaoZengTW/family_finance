@@ -27,6 +27,15 @@
       </form>
       <p id="login-status" role="status" class="feedback"></p>
       <button id="switch-account" type="button" class="quiet" hidden data-i18n="clearSession">清除登入狀態</button>
+      <div class="health">
+        <span id="health-light" class="light" data-state="checking" aria-hidden="true"></span>
+        <span id="health-text" role="status"></span>
+        <button type="button" id="health-retry" class="quiet small" data-i18n="healthRetry">重新檢查</button>
+        <p id="health-links" class="health-links" hidden>
+          <a id="health-dashboard" target="_blank" rel="noopener noreferrer" data-i18n="healthDashboard">前往 Supabase Dashboard 排查</a>
+          <a href="https://status.supabase.com" target="_blank" rel="noopener noreferrer" data-i18n="healthStatusPage">Supabase 服務狀態</a>
+        </p>
+      </div>
     </section>
     <div id="workspace" hidden>
       <nav class="tabs" data-i18n-aria="nav" aria-label="主要頁面">

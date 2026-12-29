@@ -21,7 +21,10 @@ npx supabase init
 npx supabase login
 npx supabase link --project-ref YOUR_PROJECT_REF
 npx supabase functions deploy quotes --no-verify-jwt --use-api
+npx supabase functions deploy history --no-verify-jwt --use-api
 ```
+
+`history` 提供持股走勢圖：當週、當月用證交所／櫃買中心的每日收盤；當日盤中 5 分線需設定下方的 `FUGLE_API_KEY`，未設定時當日走勢顯示無資料。
 
 `YOUR_PROJECT_REF` 是 Supabase 預設網域的子網域。若已經執行過 `supabase init`，從登入或連結步驟繼續即可。SQL 已在 Dashboard 執行，因此此處只部署 Function。
 

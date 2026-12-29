@@ -88,3 +88,42 @@ th { font-size: .84rem; color: var(--muted); }
 }
 @media (max-width: 480px) { .two { grid-template-columns: 1fr; } .form-actions button { flex: 1 1 100%; } #user-bar { width: 100%; } }
 @media (max-width: 480px) { .shell { width: calc(100% - 22px); } .item { padding-inline: 10px; } .item-top { grid-template-columns: 1fr; } .remove { justify-self: start; } }
+/* 登入頁 Supabase 連線燈號 */
+.health { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: .9rem; }
+.light { width: 12px; height: 12px; border-radius: 50%; background: #9aa8a0; flex: none; }
+.light[data-state="ok"] { background: #2f9e5f; box-shadow: 0 0 0 3px #d7efe0; }
+.light[data-state="slow"] { background: #c98a12; box-shadow: 0 0 0 3px #f6e8c8; }
+.light[data-state="down"] { background: var(--red); box-shadow: 0 0 0 3px #f3d6d8; }
+.light[data-state="checking"] { animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .light[data-state="checking"] { animation: none; } }
+.health .small, .range-tabs .small { min-height: 34px; padding: 4px 10px; font-size: .84rem; }
+.health-links { flex-basis: 100%; display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.health-links a { color: var(--green); font-weight: 650; }
+/* 持股列可點擊展開走勢圖 */
+.holding-row { cursor: pointer; }
+.holding-row:hover { background: #fafbf8; }
+.stock-toggle { all: unset; cursor: pointer; font-weight: 650; }
+.stock-toggle::before { content: "▸ "; color: var(--green); }
+.stock-toggle[aria-expanded="true"]::before { content: "▾ "; }
+.stock-toggle:focus-visible { outline: 3px solid #448868; outline-offset: 2px; border-radius: 4px; }
+.chart-row td { background: #fafbf8; padding: 12px; }
+.range-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.range-tabs button[aria-pressed="true"] { background: var(--green); color: #fff; }
+.chart-head { margin-bottom: 6px; font-size: .9rem; }
+.chart-frame { position: relative; }
+.chart-svg { display: block; max-width: 100%; touch-action: pan-y; }
+.chart-svg .grid { stroke: var(--line); stroke-width: 1; }
+.chart-svg .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-svg .cost-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.chart-svg .price-line { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-svg.gain .price-line, .chart-svg.gain .hover-dot { stroke: var(--red); }
+.chart-svg.loss .price-line, .chart-svg.loss .hover-dot { stroke: var(--green); }
+.chart-svg .crosshair { stroke: var(--muted); stroke-width: 1; }
+.chart-svg .hover-dot { fill: #fff; stroke: var(--muted); stroke-width: 2; }
+.chart-tip { position: absolute; top: 0; padding: 3px 8px; background: var(--ink); color: #fff; border-radius: 6px; font-size: .8rem; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .chart-row { padding: 4px 8px; }
+  .chart-row td { padding: 8px 0; background: transparent; }
+  .stock-toggle { display: block; }
+}

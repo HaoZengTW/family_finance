@@ -47,6 +47,16 @@ const dict = {
     errFormat: '日期、資產歸屬或明細格式有誤', errItemCount: '每次可儲存 1 至 25 筆', errKindNote: '交易類型或備註有誤',
     errCash: '現金金額須為正數，最多兩位小數', errStock: '請檢查股票代號、股數、單價及費用',
     errShares: '持股不足：{owner} {symbol}，可賣 {held} 股',
+    errHistory: '股價走勢暫時無法查詢', errHistoryParams: '查詢參數有誤',
+    // 連線燈號
+    healthChecking: '正在檢查 Supabase 連線…', healthOk: 'Supabase 連線正常', healthSlow: 'Supabase 回應較慢',
+    healthDown: '無法連線到 Supabase', healthRetry: '重新檢查', healthDashboard: '前往 Supabase Dashboard 排查', healthStatusPage: 'Supabase 服務狀態',
+    // 走勢圖
+    chartRanges: '走勢期間', range_day: '當日', range_week: '當週', range_month: '當月',
+    chartLast: '最新 {v}', chartChange: '期間漲跌 {v}', chartCost: '每股成本 {v}',
+    srcTWSE: '證交所每日收盤', srcTPEX: '櫃買中心每日收盤', srcFugle: '富果盤中 5 分線',
+    chartEmpty: '這段期間的資料不足，無法畫出走勢。', chartNoIntraday: '今日尚無盤中走勢資料，可改看當週或當月。',
+    chartAria: '{from} 至 {to} 股價走勢，從 {first} 到 {last}，漲跌 {change}',
   },
   en: {
     title: 'Our Finance Book', language: 'Language', logout: 'Log out',
@@ -90,6 +100,14 @@ const dict = {
     errFormat: 'Invalid date, owner or item format', errItemCount: 'You can save 1 to 25 items at a time', errKindNote: 'Invalid transaction type or note',
     errCash: 'Cash amount must be positive, with at most two decimals', errStock: 'Please check the symbol, shares, price and fees',
     errShares: 'Not enough shares: {owner} {symbol}, {held} shares available to sell',
+    errHistory: 'Price history temporarily unavailable', errHistoryParams: 'Invalid query parameters',
+    healthChecking: 'Checking Supabase connection…', healthOk: 'Supabase connection OK', healthSlow: 'Supabase is responding slowly',
+    healthDown: 'Cannot reach Supabase', healthRetry: 'Check again', healthDashboard: 'Open Supabase Dashboard to troubleshoot', healthStatusPage: 'Supabase status',
+    chartRanges: 'Chart period', range_day: 'Today', range_week: 'This week', range_month: 'This month',
+    chartLast: 'Latest {v}', chartChange: 'Change {v}', chartCost: 'Cost/share {v}',
+    srcTWSE: 'TWSE daily close', srcTPEX: 'TPEx daily close', srcFugle: 'Fugle intraday 5-min',
+    chartEmpty: 'Not enough data for this period to draw a chart.', chartNoIntraday: 'No intraday data for today yet. Try this week or this month.',
+    chartAria: 'Price trend from {from} to {to}, {first} to {last}, change {change}',
   },
   vi: {
     title: 'Sổ tài chính của hai ta', language: 'Ngôn ngữ', logout: 'Đăng xuất',
@@ -133,6 +151,14 @@ const dict = {
     errFormat: 'Ngày, chủ sở hữu hoặc định dạng mục không hợp lệ', errItemCount: 'Mỗi lần có thể lưu từ 1 đến 25 mục', errKindNote: 'Loại giao dịch hoặc ghi chú không hợp lệ',
     errCash: 'Số tiền phải là số dương, tối đa hai chữ số thập phân', errStock: 'Vui lòng kiểm tra mã cổ phiếu, số lượng, giá và phí',
     errShares: 'Không đủ cổ phiếu: {owner} {symbol}, có thể bán {held} cổ phiếu',
+    errHistory: 'Tạm thời không thể xem diễn biến giá', errHistoryParams: 'Tham số truy vấn không hợp lệ',
+    healthChecking: 'Đang kiểm tra kết nối Supabase…', healthOk: 'Kết nối Supabase bình thường', healthSlow: 'Supabase phản hồi chậm',
+    healthDown: 'Không thể kết nối Supabase', healthRetry: 'Kiểm tra lại', healthDashboard: 'Mở Supabase Dashboard để kiểm tra', healthStatusPage: 'Trạng thái dịch vụ Supabase',
+    chartRanges: 'Khoảng thời gian', range_day: 'Hôm nay', range_week: 'Tuần này', range_month: 'Tháng này',
+    chartLast: 'Mới nhất {v}', chartChange: 'Thay đổi {v}', chartCost: 'Giá vốn/cp {v}',
+    srcTWSE: 'Giá đóng cửa TWSE', srcTPEX: 'Giá đóng cửa TPEx', srcFugle: 'Fugle trong phiên 5 phút',
+    chartEmpty: 'Không đủ dữ liệu trong khoảng này để vẽ biểu đồ.', chartNoIntraday: 'Hôm nay chưa có dữ liệu trong phiên. Hãy xem tuần này hoặc tháng này.',
+    chartAria: 'Diễn biến giá từ {from} đến {to}, từ {first} đến {last}, thay đổi {change}',
   },
 };
 
@@ -183,6 +209,7 @@ const serverErrors = {
   '行情服務暫時無法查詢': 'errQuotes', '送出識別碼已使用，請重新填寫': 'errRequestUsed',
   '日期、資產歸屬或明細格式有誤': 'errFormat', '每次可儲存 1 至 25 筆': 'errItemCount', '交易類型或備註有誤': 'errKindNote',
   '現金金額須為正數，最多兩位小數': 'errCash', '請檢查股票代號、股數、單價及費用': 'errStock',
+  '股價走勢暫時無法查詢': 'errHistory', '查詢參數有誤': 'errHistoryParams',
 };
 
 export function translateError(message) {
